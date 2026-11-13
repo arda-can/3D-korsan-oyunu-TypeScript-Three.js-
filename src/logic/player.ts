@@ -1,0 +1,52 @@
+import { GOOD_IDS } from '../data/goods';
+import { STARTING_ISLAND } from '../data/islands';
+import { SHIPS, STARTING_SHIP } from '../data/ships';
+import type { AmmoId, GoodId, IslandId, ShipId, UpgradeId } from '../data/types';
+import { UPGRADE_IDS } from '../data/upgrades';
+
+export interface PlayerState {
+  shipId: ShipId;
+  upgrades: Record<UpgradeId, number>;
+  hp: number;
+  gold: number;
+  cargo: Record<GoodId, number>;
+  lastPort: IslandId;
+  discovered: IslandId[];
+  stats: { plundered: number; sunk: number; deaths: number };
+  // --- Faz 2-3 alanları: kayıt formatında şimdiden yer alır, Faz 1'de kullanılmaz ---
+  /** Ün (aranma), 0-5 yıldız. */
+  reputation: number;
+  crew: number;
+  /** Moral 0-100. */
+  morale: number;
+  ammo: AmmoId;
+  /** Hazine haritası parçaları (0-3). */
+  mapPieces: number;
+}
+
+export function emptyCargo(): Record<GoodId, number> {
+  return Object.fromEntries(GOOD_IDS.map((g) => [g, 0])) as Record<GoodId, number>;
+}
+
+export function emptyUpgrades(): Record<UpgradeId, number> {
+  return Object.fromEntries(UPGRADE_IDS.map((u) => [u, 0])) as Record<UpgradeId, number>;
+}
+
+export function createNewPlayer(): PlayerState {
+  const ship = SHIPS[STARTING_SHIP];
+  return {
+    shipId: ship.id,
+    upgrades: emptyUpgrades(),
+    hp: ship.hp,
+    gold: 100,
+    cargo: emptyCargo(),
+    lastPort: STARTING_ISLAND,
+    discovered: [STARTING_ISLAND],
+    stats: { plundered: 0, sunk: 0, deaths: 0 },
+    reputation: 0,
+    crew: ship.crew,
+    morale: 100,
+    ammo: 'ball',
+    mapPieces: 0,
+  };
+}

@@ -1,0 +1,23 @@
+export type GoodId = 'rum' | 'sugar' | 'spice' | 'silk' | 'powder';
+export type ShipId = 'sloop' | 'brigantine' | 'frigate' | 'galleon';
+export type UpgradeId = 'hull' | 'cannons' | 'sails' | 'rudder' | 'cargo' | 'gunCrew';
+export type IslandId =
+  | 'kizilLiman'
+  | 'martiAdasi'
+  | 'yesilAtol'
+  | 'firtinaBurnu'
+  | 'altinKumsal'
+  | 'kraliyetKalesi'
+  | 'kacakciKoyu'
+  | 'kemikResifi';
+export type EnemyTypeId =
+  | 'merchantSloop'
+  | 'merchantGalleon'
+  | 'navyPatrol'
+  | 'navyFrigate'
+  | 'rivalPirate'
+  | 'ghostGalleon';
+/** Mermi tipleri. Faz 1'de yalnızca 'ball' (Gülle) kullanılır. */
+export type AmmoId = 'ball' | 'chain' | 'grape';
+export type Faction = 'player' | 'merchant' | 'navy' | 'pirate' | 'ghost';
+export type Phase = 1 | 2 | 3;
