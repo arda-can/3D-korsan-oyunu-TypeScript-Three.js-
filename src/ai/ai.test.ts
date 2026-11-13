@@ -83,10 +83,12 @@ describe('düşman durum makinesi', () => {
 describe('doğma kuralları', () => {
   const islands = activeIslands(1);
 
-  it('haritada aynı anda 6-10 düşman; ilerledikçe artar', () => {
-    expect(desiredEnemyCount(0)).toBe(6);
-    expect(desiredEnemyCount(CONFIG.spawn.plunderPerExtraEnemy)).toBe(7);
-    expect(desiredEnemyCount(1000)).toBe(10);
+  it('haritada aynı anda 14-22 düşman; ilerledikçe artar', () => {
+    expect(desiredEnemyCount(0)).toBe(CONFIG.spawn.minEnemies);
+    expect(desiredEnemyCount(CONFIG.spawn.plunderPerExtraEnemy)).toBe(CONFIG.spawn.minEnemies + 1);
+    expect(desiredEnemyCount(1000)).toBe(CONFIG.spawn.maxEnemies);
+    expect(CONFIG.spawn.minEnemies).toBeGreaterThanOrEqual(14);
+    expect(CONFIG.spawn.maxEnemies).toBeLessThanOrEqual(22);
     let prev = 0;
     for (let p = 0; p < 40; p++) {
       const n = desiredEnemyCount(p);

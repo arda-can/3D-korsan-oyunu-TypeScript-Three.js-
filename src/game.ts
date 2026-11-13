@@ -3,7 +3,7 @@ import { updateEnemy, type AiWorld } from './ai/enemyController';
 import { desiredEnemyCount, navyChance, pickSpawnPoint, pickWaypoint } from './ai/spawnRules';
 import { CONFIG } from './data/config';
 import { ENEMIES, activeEnemies, type EnemyDef } from './data/enemies';
-import { ISLAND_BY_ID, STARTING_ISLAND, activeIslands, type IslandDef } from './data/islands';
+import { ISLAND_BY_ID, STARTING_ISLAND, activeIslands, solidRadius, type IslandDef } from './data/islands';
 import { SHIPS } from './data/ships';
 import type { EnemyTypeId, IslandId } from './data/types';
 import { Cannonball, Crate } from './entities/projectiles';
@@ -27,6 +27,7 @@ import { buildBroadsideGuide, type BroadsideGuide } from './render/shipModel';
 import { DebugPanel } from './ui/debug';
 import { describeGoods, fmt } from './ui/dom';
 import { Hud, Notifications } from './ui/hud';
+import { ShipBars, type BarEntry } from './ui/shipBars';
 import { BigMap, Minimap, type MapData } from './ui/maps';
 import { Menus, loadSettings, type Settings } from './ui/menus';
 import { PortMenu } from './ui/portMenu';
@@ -36,8 +37,12 @@ import { Ocean, waveHeight } from './world/ocean';
 
 export type Mode = 'menu' | 'playing' | 'paused' | 'port' | 'map' | 'dead';
 
-const FOG_NEAR = 480;
-const FOG_FAR = 1500;
+const FOG_NEAR = 330;
+const FOG_FAR = 1300;
+/** Kameradan bu kadar uzaktaki gemiler çizilmez (sis zaten gizler). */
+const DRAW_DIST = 1450;
+/** Düşmanın can çubuğu bu mesafeden yakında görünür. */
+const BAR_DIST = 650;
 
 const memoryStorage = (): StorageLike => {
   const m = new Map<string, string>();
@@ -70,6 +75,8 @@ export class Game {
 
   // Arayüz
   private readonly notes: Notifications;
+  private readonly bars: ShipBars;
+  private readonly dmgAcc = new Map<number, { ship: Ship; dmg: number; t: number; taken: boolean }>();
   private readonly hud: Hud;
   private readonly minimap: Minimap;
   private readonly bigMap: BigMap;
@@ -122,6 +129,7 @@ export class Game {
     for (const def of this.islands) this.scene.add(buildIsland(def));
     this.effects = new Effects(this.scene);
 
+    this.bars = new ShipBars(ui);
     this.hud = new Hud(ui);
     this.minimap = new Minimap(this.hud.root);
     this.notes = new Notifications(ui);
@@ -234,7 +242,7 @@ export class Game {
     this.borderDepth = 0;
     const p = pos ?? this.portSpawn(ps.lastPort);
     this.createPlayerShip(p.x, p.z, p.heading);
-    this.cam.snapTo(p.x, p.z);
+    this.cam.snapTo(p.x, p.z, p.heading);
     this.portLock = this.islands.find((i) => inPortZone(i, p.x, p.z))?.id ?? null;
     // Dünyayı baştan doldur
     const want = desiredEnemyCount(ps.stats.plundered + ps.stats.sunk);
@@ -249,6 +257,8 @@ export class Game {
     this.balls = [];
     this.crates = [];
     this.effects.clear();
+    this.bars.clear();
+    this.dmgAcc.clear();
     this.boardTarget = null;
     this.reopenPort = null;
   }
@@ -280,6 +290,7 @@ export class Game {
     this.guide = buildBroadsideGuide(CONFIG.combat.range, CONFIG.combat.fanDeg + CONFIG.combat.jitterDeg * 2, def.width);
     this.player.view.root.add(this.guide.group);
     this.scene.add(this.player.view.root);
+    this.cam.setShipLength(def.length);
   }
 
   /** Geliştirme/onarım sonrası gemi değerlerini oyuncu durumundan tazeler. */
@@ -407,6 +418,24 @@ export class Game {
       this.balls.push(b);
     }
     ship.reload[side] = ship.reloadSec;
+    if (fromPlayer) this.cam.addShake(0.35 + Math.min(1.2, ship.cannonsPerSide * 0.08));
+  }
+
+  /** Aynı gemiye kısa sürede inen hasarlar tek sayıda toplanıp gösterilir. */
+  private noteDamage(ship: Ship, dmg: number, taken: boolean): void {
+    const cur = this.dmgAcc.get(ship.id);
+    if (cur) cur.dmg += dmg;
+    else this.dmgAcc.set(ship.id, { ship, dmg, t: 0.3, taken });
+  }
+
+  private flushDamage(dt: number): void {
+    for (const [id, e] of this.dmgAcc) {
+      e.t -= dt;
+      if (e.t > 0) continue;
+      const p = e.ship.view.root.position;
+      this.bars.pop(p.x, e.ship.length * 0.5 + 6, p.z, `-${Math.max(1, Math.round(e.dmg))}`, e.taken ? 'taken' : 'dealt');
+      this.dmgAcc.delete(id);
+    }
   }
 
   private describeTake(r: TakeResult): string {
@@ -452,7 +481,7 @@ export class Game {
   private respawn(): void {
     const sp = this.portSpawn(this.ps.lastPort);
     this.createPlayerShip(sp.x, sp.z, sp.heading);
-    this.cam.snapTo(sp.x, sp.z);
+    this.cam.snapTo(sp.x, sp.z, sp.heading);
     const port = this.islands.find((i) => inPortZone(i, sp.x, sp.z));
     this.portLock = port?.id ?? null;
     for (const b of this.balls) b.dead = true;
@@ -504,7 +533,7 @@ export class Game {
       stepKinematics(pl.kin, pl.rudder, pl.handling, this.wind.dir, dt);
       this.borderDepth = applyWorldBounds(pl.kin, dt);
       for (const isl of this.islands) {
-        if (resolveCircleCollision(pl.kin, isl.x, isl.z, isl.radius * 0.97)) pl.kin.speed = Math.min(pl.kin.speed, 5);
+        if (resolveCircleCollision(pl.kin, isl.x, isl.z, solidRadius(isl))) pl.kin.speed = Math.min(pl.kin.speed, 5);
       }
       pl.tickReload(dt);
       if (this.input.isDown('KeyQ')) this.fire(pl, 'port', 0, true);
@@ -558,7 +587,7 @@ export class Game {
       updateEnemy(e, world);
       stepKinematics(e.kin, e.rudder, e.handling, this.wind.dir, dt);
       applyWorldBounds(e.kin, dt);
-      for (const isl of this.islands) resolveCircleCollision(e.kin, isl.x, isl.z, isl.radius * 0.97);
+      for (const isl of this.islands) resolveCircleCollision(e.kin, isl.x, isl.z, solidRadius(isl));
       e.tickReload(dt);
 
       // Oyuncuyla iç içe geçmeyi önle
@@ -621,6 +650,8 @@ export class Game {
           if (e.sinking || !pointHitsShip(b.x, b.y, b.z, e.box)) continue;
           e.hp = applyDamage(e.hp, b.damage);
           e.provoked = true;
+          e.sinceHit = 0;
+          this.noteDamage(e, b.damage, false);
           this.effects.hit(b.x, Math.max(2, b.y), b.z);
           b.dead = true;
           if (e.hp <= 0) this.sinkEnemy(e);
@@ -630,6 +661,7 @@ export class Game {
         if (!this.god) {
           pl.hp = applyDamage(pl.hp, b.damage);
           this.ps.hp = pl.hp;
+          this.noteDamage(pl, b.damage, true);
         }
         this.effects.hit(b.x, Math.max(2, b.y), b.z);
         this.cam.addShake(1.4);
@@ -639,7 +671,7 @@ export class Game {
 
       if (!b.dead) {
         for (const isl of this.islands) {
-          if (dist(b.x, b.z, isl.x, isl.z) < isl.radius * 0.93) {
+          if (dist(b.x, b.z, isl.x, isl.z) < isl.radius * CONFIG.world.islandShot && b.y < 14) {
             this.effects.smoke(b.x, Math.max(3, b.y), b.z, 0xcbb98a);
             b.dead = true;
             break;
@@ -751,7 +783,13 @@ export class Game {
       const sx = Math.sin(s.kin.heading);
       const sz = Math.cos(s.kin.heading);
       if (s.kin.speed > 4) {
-        this.effects.wake(s.kin.x - sx * s.length * 0.5, s.kin.z - sz * s.length * 0.5, s.width * 0.3 * Math.min(1, s.kin.speed / 20));
+        const k = Math.min(1, s.kin.speed / 24);
+        this.effects.wake(s.kin.x - sx * s.length * 0.5, s.kin.z - sz * s.length * 0.5, s.width * 0.13 * k);
+        // Baştan iki yana açılan dalga köpüğü
+        if (s.kin.speed > 12) {
+          this.effects.wake(s.kin.x + sx * s.length * 0.42 + sz * s.width * 0.5, s.kin.z + sz * s.length * 0.42 - sx * s.width * 0.5, s.width * 0.1 * k);
+          this.effects.wake(s.kin.x + sx * s.length * 0.42 - sz * s.width * 0.5, s.kin.z + sz * s.length * 0.42 + sx * s.width * 0.5, s.width * 0.1 * k);
+        }
       }
       if (s.hp < s.maxHp * 0.5 && Math.random() < 0.45) this.effects.smoke(s.kin.x, 6, s.kin.z);
     };
@@ -836,6 +874,31 @@ export class Game {
     ];
   }
 
+  /**
+   * Savaş kadrajı: borda menzilindeki düşmanlar ekranın yanlarında kalıyor. Yakında
+   * aktif bir düşman varsa kamera, onu ekranda tutacak kadar geri çekilir.
+   */
+  private battleFraming(): number {
+    if (this.mode !== 'playing') return 0;
+    const k = this.player.kin;
+    const yaw = this.cam.yaw;
+    const sy = Math.sin(yaw);
+    const cy = Math.cos(yaw);
+    let need = 0;
+    for (const e of this.enemies) {
+      if (e.sinking || e.ai === 'released' || e.ai === 'wander') continue;
+      const dx = e.kin.x - k.x;
+      const dz = e.kin.z - k.z;
+      if (Math.hypot(dx, dz) > 330) continue;
+      const fwd = dx * sy + dz * cy;
+      const lat = dx * cy - dz * sy;
+      // Geride kalan gemiler kameranın arkasında kalır; kadraja katılmaz
+      if (fwd < -45) continue;
+      need = Math.max(need, this.cam.needDist(lat, fwd));
+    }
+    return Math.min(need, this.cam.baseDist * 2.1);
+  }
+
   private frame(alpha: number, frameDt: number): void {
     this.handleInput();
     this.frameCount++;
@@ -848,25 +911,34 @@ export class Game {
 
     const pl = this.player;
     pl.syncView(a, this.waveTime, this.wind.dir, dt);
-    for (const e of this.enemies) e.syncView(a, this.waveTime, this.wind.dir, dt);
+    // Kameradan uzaktaki gemiler çizilmez ve görünümleri güncellenmez
+    const fx = this.cam.focus.x;
+    const fz = this.cam.focus.z;
+    for (const e of this.enemies) {
+      e.sinceHit += frameDt;
+      const near = dist(fx, fz, e.kin.x, e.kin.z) < DRAW_DIST;
+      e.view.root.visible = near;
+      if (near) e.syncView(a, this.waveTime, this.wind.dir, dt);
+    }
     for (const b of this.balls) b.syncView(a);
     for (const c of this.crates) c.syncView(this.waveTime);
     if (animate) this.effects.update(frameDt);
 
     // Borda yelpazesi: dolu bordada belirgin, dolarken soluk
     this.guide.group.visible = this.mode !== 'menu' && !pl.sinking;
-    this.guide.port.material.opacity = pl.reload.port <= 0 ? 0.1 : 0.025;
-    this.guide.starboard.material.opacity = pl.reload.starboard <= 0 ? 0.1 : 0.025;
+    this.guide.port.material.opacity = pl.reload.port <= 0 ? 0.075 : 0.02;
+    this.guide.starboard.material.opacity = pl.reload.starboard <= 0 ? 0.075 : 0.02;
 
-    // Kamera: menüde başlangıç adası çevresinde süzülür, oyunda gemiyi izler
+    // Kamera: menüde başlangıç adasının çevresinde döner; oyunda gemiyi kıç tarafından izler
     if (this.mode === 'menu') {
       const isl = ISLAND_BY_ID[STARTING_ISLAND];
-      const t = this.waveTime * 0.06;
-      this.cam.update(isl.x + Math.sin(t) * 120, isl.z + 150 + Math.cos(t) * 60, frameDt);
+      this.cam.update(isl.x, isl.z + 20, this.waveTime * 0.05, frameDt, { dist: 380, ahead: 0 });
     } else {
-      this.cam.update(pl.view.root.position.x, pl.view.root.position.z, frameDt);
+      this.cam.update(pl.view.root.position.x, pl.view.root.position.z, pl.view.root.rotation.y, frameDt, {
+        minDist: this.battleFraming(),
+      });
     }
-    this.ocean.update(this.waveTime, this.cam.focus.x, this.cam.focus.z);
+    this.ocean.update(this.waveTime, this.cam.camera.position.x, this.cam.camera.position.z);
     this.sun.follow(this.cam.focus.x, this.cam.focus.z);
 
     // Harita kenarında sis yoğunlaşır
@@ -884,13 +956,37 @@ export class Game {
         sail: pl.kin.sail,
         day: dayOf(this.timeSec),
         windDir: this.wind.dir,
+        heading: this.cam.yaw,
         windMult: windMultiplier(pl.kin.heading, this.wind.dir),
         reloadPort: 1 - pl.reload.port / pl.reloadSec,
         reloadStarboard: 1 - pl.reload.starboard / pl.reloadSec,
         hint: this.mode === 'playing' ? this.hint : '',
         god: this.god,
       });
-      if (this.frameCount % 4 === 0) this.minimap.draw(this.mapData(false));
+      if (this.frameCount % 4 === 0) this.minimap.draw({ ...this.mapData(false), player: { x: pl.kin.x, z: pl.kin.z, heading: this.cam.yaw } });
+
+      // Hasar almış veya teslim olmuş düşmanların can çubukları
+      const entries: BarEntry[] = [];
+      for (const e of this.enemies) {
+        if (e.sinking || !e.view.root.visible) continue;
+        const damaged = e.hp < e.maxHp - 0.01;
+        if (!damaged && e.ai !== 'surrendered') continue;
+        if (dist(fx, fz, e.kin.x, e.kin.z) > BAR_DIST) continue;
+        const p = e.view.root.position;
+        entries.push({
+          id: e.id,
+          name: e.def.name,
+          x: p.x,
+          y: e.length * 0.62,
+          z: p.z,
+          hp: e.hp,
+          maxHp: e.maxHp,
+          surrendered: e.ai === 'surrendered',
+          faction: e.faction,
+        });
+      }
+      this.bars.update(this.cam.camera, entries, frameDt);
+      this.flushDamage(frameDt);
     }
     this.debug.update(frameDt);
 

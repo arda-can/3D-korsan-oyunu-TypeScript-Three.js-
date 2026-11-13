@@ -18,7 +18,7 @@ export class SunRig {
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     const cam = this.sun.shadow.camera;
-    const half = 340;
+    const half = 400;
     cam.left = -half;
     cam.right = half;
     cam.top = half;

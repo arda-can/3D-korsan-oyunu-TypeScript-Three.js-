@@ -31,6 +31,8 @@ export interface HudData {
   sail: number;
   day: number;
   windDir: number;
+  /** Geminin yönü (rüzgâr okunu ve kuzeyi ekrana göre döndürmek için). */
+  heading: number;
   windMult: number;
   /** 0..1: 1 = ateşe hazır. */
   reloadPort: number;
@@ -51,6 +53,7 @@ export class Hud {
   private readonly sailPips: HTMLElement[] = [];
   private readonly sailLabel: HTMLElement;
   private readonly day: HTMLElement;
+  private readonly dial: HTMLElement;
   private readonly windArrow: HTMLElement;
   private readonly windLabel: HTMLElement;
   private readonly reloadFill: Record<'port' | 'starboard', HTMLElement>;
@@ -95,7 +98,9 @@ export class Hud {
     };
     const port = mkReload('Q', 'İskele');
     const compass = el('div', 'compass', undefined, bottom);
-    el('span', 'compass-n', 'K', compass);
+    // Kadran ekranla birlikte döner: "K" her zaman gerçek kuzeyi gösterir
+    this.dial = el('div', 'compass-dial', undefined, compass);
+    el('span', 'compass-n', 'K', this.dial);
     this.windArrow = el('div', 'wind-arrow', undefined, compass);
     this.windLabel = el('div', 'wind-label', '', compass);
     const star = mkReload('E', 'Sancak');
@@ -133,8 +138,10 @@ export class Hud {
     this.sailPips.forEach((p, i) => p.classList.toggle('on', d.sail > i));
     this.text(this.sailLabel, SAIL_NAMES[d.sail] ?? '');
 
-    // Ok, rüzgârın estiği yönü gösterir (ekranda kuzey yukarı)
-    this.windArrow.style.transform = `rotate(${180 - (d.windDir * 180) / Math.PI}deg)`;
+    // Ekranın üstü geminin gittiği yöndür. Ok rüzgârın estiği yönü, kadran kuzeyi gösterir.
+    const hd = (d.heading * 180) / Math.PI;
+    this.windArrow.style.transform = `rotate(${(hd - (d.windDir * 180) / Math.PI).toFixed(1)}deg)`;
+    this.dial.style.transform = `rotate(${(hd - 180).toFixed(1)}deg)`;
     this.text(this.windLabel, `Rüzgâr %${Math.round(d.windMult * 100)}`);
 
     for (const side of ['port', 'starboard'] as const) {

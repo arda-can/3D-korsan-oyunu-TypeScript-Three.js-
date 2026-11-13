@@ -51,11 +51,24 @@ describe('veri tabloları (tasarım belgesiyle uyum)', () => {
     expect(UPGRADES.gunCrew.basePrice).toBe(300);
   });
 
-  it('8 ada tanımlı, Faz 1 sahnesinde yalnızca 4 ada var', () => {
-    expect(ISLANDS).toHaveLength(8);
-    expect(activeIslands(1).map((i) => i.id).sort()).toEqual(['firtinaBurnu', 'kizilLiman', 'martiAdasi', 'yesilAtol']);
-    expect(activeIslands(3)).toHaveLength(8);
+  it('16 ada tanımlı; sahnede 13 ada var, Faz 2-3 adaları (kale, kaçakçı, resif) henüz yok', () => {
+    expect(ISLANDS).toHaveLength(16);
+    expect(new Set(ISLANDS.map((i) => i.id)).size).toBe(16);
+    expect(new Set(ISLANDS.map((i) => i.name)).size).toBe(16);
+    const active = activeIslands(1).map((i) => i.id);
+    expect(active).toHaveLength(13);
+    expect(active).toEqual(expect.arrayContaining(['kizilLiman', 'martiAdasi', 'yesilAtol', 'firtinaBurnu', 'altinKumsal']));
+    expect(active).not.toContain('kraliyetKalesi');
+    expect(active).not.toContain('kacakciKoyu');
+    expect(active).not.toContain('kemikResifi');
+    expect(activeIslands(3)).toHaveLength(16);
     expect(ISLAND_BY_ID.kemikResifi.hidden).toBe(true);
+  });
+
+  it('harita 6000x6000 ve haritanın ortasında başlangıç adası var', () => {
+    expect(CONFIG.world.size).toBe(6000);
+    expect(HALF_WORLD).toBe(3000);
+    expect(ISLAND_BY_ID.kizilLiman).toMatchObject({ x: 0, z: 0 });
   });
 
   it('5 mal var ve pazarı olan her adada hepsinin fiyatı tanımlı', () => {
@@ -82,25 +95,39 @@ describe('veri tabloları (tasarım belgesiyle uyum)', () => {
     }
   });
 
-  it('en yakın iki ada ~40 sn, en uzak ~2,5 dk yelken (şalupa ortalama hızıyla)', () => {
+  it('adalar arası yelken süresi: en yakın ~30 sn, en uzak ~2-2,5 dk (şalupa ortalama hızıyla)', () => {
+    const act = activeIslands(1);
     let min = Infinity;
     let max = 0;
-    for (let i = 0; i < ISLANDS.length; i++) {
-      for (let j = i + 1; j < ISLANDS.length; j++) {
-        const d = dist(ISLANDS[i].x, ISLANDS[i].z, ISLANDS[j].x, ISLANDS[j].z);
+    for (let i = 0; i < act.length; i++) {
+      for (let j = i + 1; j < act.length; j++) {
+        const d = dist(act[i].x, act[i].z, act[j].x, act[j].z);
         min = Math.min(min, d);
         max = Math.max(max, d);
       }
     }
     const avgSpeed = SHIPS.sloop.maxSpeed * 0.88; // karışık rüzgârda ortalama
-    expect(min / avgSpeed).toBeGreaterThan(30);
+    expect(min / avgSpeed).toBeGreaterThan(22);
     expect(min / avgSpeed).toBeLessThan(50);
-    expect(max / avgSpeed).toBeGreaterThan(130);
-    expect(max / avgSpeed).toBeLessThan(170);
+    expect(max / avgSpeed).toBeGreaterThan(110);
+    expect(max / avgSpeed).toBeLessThan(190);
   });
 
-  it('Faz 1 düşmanları: Ticaret Şalupası ve Donanma Devriyesi', () => {
-    expect(activeEnemies(1).map((e) => e.id).sort()).toEqual(['merchantSloop', 'navyPatrol']);
+  it('başlangıç limanından en yakın ada 40 sn civarı uzaklıkta', () => {
+    const kizil = ISLAND_BY_ID.kizilLiman;
+    const nearest = Math.min(...activeIslands(1).filter((i) => i !== kizil).map((i) => dist(kizil.x, kizil.z, i.x, i.z)));
+    const t = nearest / (SHIPS.sloop.maxSpeed * 0.88);
+    expect(t).toBeGreaterThan(30);
+    expect(t).toBeLessThan(50);
+  });
+
+  it('Faz 1 düşmanları: ticaret şalupası ve kalyonu, donanma devriyesi', () => {
+    expect(activeEnemies(1).map((e) => e.id).sort()).toEqual(['merchantGalleon', 'merchantSloop', 'navyPatrol']);
+    // Hiçbir düşman oyuncunun şalupasından hızlı değil: oyuncu her zaman yakalayabilir veya kaçabilir
+    for (const e of Object.values(ENEMIES)) expect(e.maxSpeed).toBeLessThan(SHIPS.sloop.maxSpeed);
+    // Sınır akıntısı en hızlı geminin hızından güçlüdür: kimse haritadan çıkamaz
+    const fastest = Math.max(...Object.values(SHIPS).map((s) => s.maxSpeed));
+    expect(CONFIG.world.borderPush).toBeGreaterThan(fastest);
     expect(ENEMIES.merchantSloop.behavior).toBe('flee');
     expect(ENEMIES.navyPatrol.behavior).toBe('retaliate');
     expect(ENEMIES.navyPatrol.shipClass).toBe('brigantine');

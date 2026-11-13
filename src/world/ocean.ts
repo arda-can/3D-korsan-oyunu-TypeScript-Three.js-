@@ -29,9 +29,9 @@ ${WAVES.map(
   return h;
 }`;
 
-const MAX_ISLANDS = 8;
-const SIZE = 2600;
-const SEGMENTS = 200;
+const MAX_ISLANDS = 16;
+const SIZE = 3300;
+const SEGMENTS = 260;
 const CELL = SIZE / SEGMENTS;
 
 export class Ocean {
@@ -102,9 +102,11 @@ vec3 waterCol = mix(uDeep, uShallow, shallow * (0.35 + 0.65 * shallow));
 float crest = smoothstep(0.35, 1.6, vWaveH);
 waterCol = mix(waterCol, waterCol * 1.22 + vec3(0.015, 0.035, 0.05), crest);
 // Kıyıya vuran köpük şeritleri
-float foamBand = step(0.62, sin(shore * 0.55 - uTime * 1.4) * 0.5 + 0.5);
-float foam = (1.0 - smoothstep(2.0, 20.0, shore)) * foamBand;
-waterCol = mix(waterCol, vec3(0.9, 0.97, 1.0), foam * 0.5);
+// Yalnızca kıyıya yakın tek bir köpük kuşağı; dalga gibi içe-dışa nefes alır
+float edge = shore + 2.0 * sin(uTime * 0.9 + shore * 0.35);
+float foam = smoothstep(-14.0, -2.0, -abs(edge - 8.0)) * (1.0 - smoothstep(10.0, 18.0, shore));
+foam += (1.0 - smoothstep(-6.0, 3.0, shore)) * 0.6;
+waterCol = mix(waterCol, vec3(0.92, 0.98, 1.0), clamp(foam, 0.0, 1.0) * 0.55);
 diffuseColor.rgb = waterCol;`,
         );
     };

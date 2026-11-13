@@ -16,6 +16,8 @@ interface Particle {
   drag: number;
   color: number;
   rot: number;
+  /** Dikey ölçek (suya yatık parçacıklar için küçük). */
+  flat: number;
 }
 
 const MAX = 1400;
@@ -60,6 +62,7 @@ export class Effects {
       drag: 0,
       color: 0xffffff,
       rot: Math.random() * 6.28,
+      flat: 1,
       ...p,
       life,
       maxLife: life,
@@ -122,9 +125,9 @@ export class Effects {
     });
   }
 
-  /** Dümen suyu köpüğü. */
+  /** Dümen suyu köpüğü: suya yatık küçük beyaz diskler. */
   wake(x: number, z: number, size: number): void {
-    this.emit({ x: x + rnd(-0.8, 0.8), y: 0.6, z: z + rnd(-0.8, 0.8), life: rnd(1.1, 1.8), size, grow: 1.8, color: 0xdff4ff });
+    this.emit({ x: x + rnd(-0.8, 0.8), y: 0.7, z: z + rnd(-0.8, 0.8), life: rnd(1.2, 1.9), size: size * 1.6, grow: 2.2, flat: 0.12, color: 0xe6f7ff });
   }
 
   trail(x: number, y: number, z: number): void {
@@ -165,8 +168,9 @@ export class Effects {
       const fade = Math.min(1, p.life / (p.maxLife * 0.35));
       const s = p.size * (1 + (p.grow - 1) * t) * fade;
       this.dummy.position.set(p.x, p.y, p.z);
-      this.dummy.rotation.set(p.rot, p.rot * 1.7, 0);
-      this.dummy.scale.setScalar(Math.max(0.001, s));
+      this.dummy.rotation.set(p.flat < 1 ? 0 : p.rot, p.rot * 1.7, 0);
+      const sc = Math.max(0.001, s);
+      this.dummy.scale.set(sc, Math.max(0.001, sc * p.flat), sc);
       this.dummy.updateMatrix();
       this.mesh.setMatrixAt(n, this.dummy.matrix);
       this.mesh.setColorAt(n, this.color.set(p.color));

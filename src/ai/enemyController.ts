@@ -91,6 +91,15 @@ export function updateEnemy(e: Enemy, w: AiWorld): void {
       const away = bearing(p.x, p.z, e.kin.x, e.kin.z);
       desired = away + clamp(angleDiff(w.windDir, away), -0.5, 0.5);
       sail = 2;
+      // Silahlı tüccar kaçarken bordası oyuncuya denk gelirse karşılık verir
+      if (e.provoked && e.damage > 0 && e.cannonsPerSide > 0 && d < CONFIG.combat.range * 0.85) {
+        for (const side of SIDES) {
+          if (e.reload[side] <= 0 && isInBroadsideArc(e.kin, side, p.x, p.z)) {
+            const err = randRange(w.rng, -e.def.accuracyDeg, e.def.accuracyDeg) * DEG;
+            w.fire(e, side, aimOffsetFor(e.kin, side, p.x, p.z) + err);
+          }
+        }
+      }
       break;
     }
     case 'attack': {

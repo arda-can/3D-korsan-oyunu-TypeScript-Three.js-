@@ -52,6 +52,9 @@ export class Ship {
   private roll = 0;
   private pitch = 0;
   private sailAmt = 0.12;
+  private jibSide = 0;
+  /** Son hasardan bu yana geçen süre (can çubuğunu göstermek için). */
+  sinceHit = 99;
 
   constructor(o: ShipOptions) {
     this.kin = { x: o.x, z: o.z, heading: o.heading, speed: 0, sail: 0 };
@@ -154,6 +157,13 @@ export class Ship {
     }
     const yaw = Math.sin(rel) * 0.45;
     for (const pv of v.sailPivots) pv.rotation.y = yaw;
+    // Flok ve kıç yelkeni rüzgârın estiği tarafa doğru şişer
+    this.jibSide = lerp(this.jibSide, clamp(Math.sin(rel) * 2.2, -1, 1), 1 - Math.exp(-2.5 * dt));
+    const jibAmt = Math.max(0.08, Math.abs(this.jibSide)) * Math.sign(this.jibSide || 1) * flutter;
+    for (const j of v.jibs) {
+      j.scale.x = jibAmt;
+      j.scale.y = this.sailAmt;
+    }
     v.flagPivot.rotation.y = rel + Math.sin(waveTime * 7 + this.id * 1.3) * 0.18;
   }
 }

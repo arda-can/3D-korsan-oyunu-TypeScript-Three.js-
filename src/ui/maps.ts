@@ -169,22 +169,116 @@ function drawMap(ctx: CanvasRenderingContext2D, size: number, d: MapData, big: b
 
 const CONFIG_REPAIR_DEFAULT = 2;
 
+/** Mini haritanın gösterdiği yarıçap (dünya birimi). */
+const MINI_RANGE = 1500;
+
+/**
+ * Mini harita: oyuncunun çevresi, ekranla aynı yönde (gemi hep yukarı bakar).
+ * Adalar ve yakın düşmanlar gösterilir; harita sınırı kırmızı çizgidir.
+ */
+function drawMini(ctx: CanvasRenderingContext2D, size: number, d: MapData): void {
+  const c = size / 2;
+  const s = c / MINI_RANGE;
+  const px = d.player.x;
+  const pz = d.player.z;
+  const rot = d.player.heading - Math.PI;
+
+  ctx.clearRect(0, 0, size, size);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(c, c, c, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.fillStyle = '#12527f';
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.translate(c, c);
+  ctx.rotate(rot);
+  const X = (x: number) => (x - px) * s;
+  const Z = (z: number) => (z - pz) * s;
+
+  // Harita sınırı
+  ctx.strokeStyle = 'rgba(255, 90, 70, 0.75)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(X(-HALF_WORLD), Z(-HALF_WORLD), CONFIG.world.size * s, CONFIG.world.size * s);
+
+  for (const isl of d.islands) {
+    if (isl.hidden && !d.discovered.includes(isl.id)) continue;
+    const known = d.discovered.includes(isl.id);
+    const r = Math.max(3.5, isl.radius * s);
+    ctx.fillStyle = known ? '#f0d9a0' : 'rgba(255, 255, 255, 0.3)';
+    ctx.beginPath();
+    ctx.arc(X(isl.x), Z(isl.z), known ? r * 1.15 : r, 0, Math.PI * 2);
+    ctx.fill();
+    if (known) {
+      ctx.fillStyle = '#7fb24f';
+      ctx.beginPath();
+      ctx.arc(X(isl.x), Z(isl.z), r * 0.72, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  for (const cr of d.crates) {
+    ctx.fillStyle = '#ffd23f';
+    ctx.fillRect(X(cr.x) - 1.5, Z(cr.z) - 1.5, 3, 3);
+  }
+  for (const e of d.enemies) {
+    ctx.fillStyle = e.surrendered ? '#ffffff' : FACTION_COLOR[e.faction];
+    ctx.beginPath();
+    ctx.arc(X(e.x), Z(e.z), 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Menzil halkaları (yaklaşık borda menzili ve görüş)
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 1;
+  for (const rr of [500, 1000]) {
+    ctx.beginPath();
+    ctx.arc(c, c, rr * s, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Gerçek kuzey işareti
+  const nx = c + Math.sin(rot) * (c - 11);
+  const ny = c - Math.cos(rot) * (c - 11);
+  ctx.fillStyle = '#ff8a7a';
+  ctx.font = 'bold 11px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('K', nx, ny);
+
+  // Oyuncu (hep yukarı bakar)
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(c, c - 8);
+  ctx.lineTo(c + 5, c + 6);
+  ctx.lineTo(c, c + 3);
+  ctx.lineTo(c - 5, c + 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
 /** Sağ üstteki mini harita: adalar ve yakın düşmanlar. */
 export class Minimap {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly size = 190;
+  private readonly size = 200;
 
   constructor(parent: HTMLElement) {
     const wrap = el('div', 'minimap', undefined, parent);
     this.canvas = el('canvas', undefined, undefined, wrap);
     this.ctx = setupCanvas(this.canvas, this.size);
-    el('span', 'minimap-n', 'K', wrap);
     el('span', 'minimap-key', 'M: harita', wrap);
   }
 
   draw(d: MapData): void {
-    drawMap(this.ctx, this.size, d, false);
+    drawMini(this.ctx, this.size, d);
   }
 }
 

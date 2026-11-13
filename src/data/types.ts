@@ -9,7 +9,15 @@ export type IslandId =
   | 'altinKumsal'
   | 'kraliyetKalesi'
   | 'kacakciKoyu'
-  | 'kemikResifi';
+  | 'kemikResifi'
+  | 'karabatakAdasi'
+  | 'mercanBurnu'
+  | 'ejderDisi'
+  | 'sakinKoyu'
+  | 'bakirTepe'
+  | 'yildizAtolu'
+  | 'cingirakAdasi'
+  | 'fenerAdasi';
 export type EnemyTypeId =
   | 'merchantSloop'
   | 'merchantGalleon'

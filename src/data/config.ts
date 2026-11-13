@@ -9,13 +9,17 @@ export const CONFIG = {
   phase: 1 as Phase,
 
   world: {
-    size: 4000,
+    size: 6000,
     /** Kenardan bu kadar içeride akıntı ve sis başlar. */
-    borderZone: 170,
-    /** Sınır akıntısının en yüksek itme hızı (birim/sn). */
-    borderPush: 45,
+    borderZone: 220,
+    /** Sınır akıntısının en yüksek itme hızı (birim/sn). En hızlı geminin hızından büyük olmalı. */
+    borderPush: 60,
     /** Bir adaya bu mesafeden yaklaşınca haritada keşfedilir. */
-    discoverRange: 420,
+    discoverRange: 520,
+    /** Gemilerin adaya çarptığı çevre: ada yarıçapının bu oranı. */
+    islandSolid: 0.95,
+    /** Güllelerin adaya çarptığı çevre: ada yarıçapının bu oranı. */
+    islandShot: 0.9,
   },
 
   time: {
@@ -53,7 +57,7 @@ export const CONFIG = {
     reloadSec: 4,
     /** Bordanın ateş edebildiği toplam yay (derece). */
     arcDeg: 70,
-    ballSpeed: 130,
+    ballSpeed: 150,
     gravity: 12,
     muzzleHeight: 3,
     /** Güllenin gemiye isabet sayılabileceği azami yükseklik. */
@@ -110,16 +114,16 @@ export const CONFIG = {
     /** Ada kıyısından bu mesafe içinde liman bölgesi sayılır. */
     dockRange: 75,
     /** Liman menüsünün açılması için azami hız. */
-    maxDockSpeed: 7,
+    maxDockSpeed: 9,
   },
 
   spawn: {
-    minEnemies: 6,
-    maxEnemies: 10,
+    minEnemies: 14,
+    maxEnemies: 22,
     /** Her bu kadar yağmada hedef düşman sayısı 1 artar. */
-    plunderPerExtraEnemy: 3,
+    plunderPerExtraEnemy: 2,
     /** Düşman, oyuncudan en az bu kadar uzakta doğar. */
-    minPlayerDist: 650,
+    minPlayerDist: 700,
     navyChanceBase: 0.25,
     navyChancePerPlunder: 0.02,
     navyChanceMax: 0.5,

@@ -202,3 +202,43 @@ Mermi tipleri, ün sistemi, mürettebat ve meyhane, konvoylar, donanma fırkatey
 
 ### Faz 3
 Söylentiler, hazine haritası ve Kemik Resifi, fırtınalar, rakip korsanlar, Hayalet Kalyon, ses ve müzik, gece-gündüz, daha detaylı modeller.
+
+---
+
+## Tasarım Değişiklikleri (Faz 1 sonrası, oyuncu geri bildirimiyle)
+
+Yukarıdaki tasarım metni değiştirilmedi; aşağıdakiler onun yerine geçer.
+
+- **Kamera (bölüm 2):** Kamera artık gemiyi *kıç tarafından, dümenci gibi* izler ve geminin yönüyle birlikte döner (A/D ile döndükçe ekran da döner). Q = ekranın solu (iskele), E = ekranın sağı (sancak). Fare tekerleği yakınlaştırma sürer; savaşta yakındaki düşman ekranın yanında kalacaksa kamera otomatik geri çekilir (savaş kadrajı).
+- **Harita (bölüm 3):** 4000x4000 yerine **6000x6000**. Faz 1 sahnesinde **13 ada** vardır (Kızıl Liman, Martı Adası, Yeşil Atol, Fırtına Burnu, Altın Kumsal ve 8 yeni ada: Karabatak Adası, Mercan Burnu, Ejder Dişi, Sakin Koyu, Bakır Tepe, Yıldız Atolu, Çıngırak Adası, Fener Adası). Kraliyet Kalesi, Kaçakçı Koyu ve Kemik Resifi ünle ilgili mekanikler gelene kadar sahnede yoktur. Altın Kumsal Faz 1'e alındı (yalnızca pazar).
+- **Hız (bölüm 5):** Gemiler ~%40 hızlandı (şalupa 30 → 42, brigantin 36, fırkateyn 31, kalyon 24 birim/sn). Düşman hızları, menzil ve güllelerin hızı (130 → 150) buna göre ayarlandı. Adalar arası yelken süreleri bu yüzden yaklaşık aynı kaldı.
+- **Düşmanlar (bölüm 8):** Haritada aynı anda **14-22** düşman (önceki: 6-10). Ticaret Kalyonu (tek başına, konvoysuz) Faz 1'e alındı; kaçarken bordası denk gelirse karşılık verir.
+- **Arayüz (bölüm 12):** Hasar almış veya teslim olmuş düşmanların üstünde can çubuğu ve hasar sayıları gösterilir. Mini harita oyuncunun çevresini, ekranla aynı yönde gösterir; pusula ekranla birlikte döner.
+- **Görsel (bölüm 13):** Adalar yükseklik haritalı düzensiz arazi ile (plaj, çim, kaya), yerleşim yerleri, iskeleler ve tekneler içerir. Gemiler kavisli gövde, kıç kasarası, direk/halat takımı, flok ve kıç yelkeni ile yeniden modellendi; yelkenler dokulu (oyuncuda kuru kafa).
+
+**Öneri:** Adalara akın (yağma) bu kapsamda *yok*; büyük bir özellik olarak ayrıca tasarlanacak.
+
+## Öneri: Eklenebilecek Fikirler (araştırma notları)
+
+Bunlar tasarımın parçası değildir; öncelik sırasına göre öneridir.
+
+**Savaş ve toplar**
+1. **Top yükseltme açısı:** Shift ile uzak/yakın menzil ayarı (şimdi menzil sabit); düşen mermi noktası önizlemesi. Nişan ustalığı oyuna derinlik katar.
+2. **Hasar görselleştirme:** Gövdede delikler, yırtılan yelken, yangın ve duman; batan geminin enkazı. Can çubuğuna ek olarak gemi "ne durumda" olduğunu gösterir.
+3. **Mermi çeşitleri (zaten Faz 2):** Zincir gülle direk/yelken kırsın (yelken kademesi düşsün), kızgın gülle yangın çıkarsın.
+4. **Borda çatışması hissi:** İsabette kısa kamera sarsıntısı ve ağır çekim; salvo sırasında top başına bireysel namlu alevi.
+
+**Dünya ve keşif**
+5. **Hava:** Fırtına bölgeleri (Faz 3), yağmur, dalga yüksekliğinin rüzgâra bağlanması, gece-gündüz.
+6. **Savaş sisi:** Haritanın keşfedilmemiş bölgeleri karanlık; adalara ilk yaklaşınca açılır.
+7. **Olaylar:** Deniz canavarı, hayalet gemi görüntüsü, şamandıra/enkaz üstünde hazine, sürüklenen sandıklar.
+8. **Görevler:** Kargo teslimi, ödül avcılığı (belli bir gemiyi bul ve batır), meyhane söylentileri (Faz 3).
+
+**Ekonomi ve ilerleme**
+9. **Ticaret rotası göstergesi:** Pazarda "buradan şuraya taşırsan kâr" ipucu; liman fiyat geçmişi.
+10. **Gemi özelleştirme (kozmetik):** Yelken deseni, bayrak, gövde boyası; Tersane'de ücretli.
+11. **İstatistik ve kaptan günlüğü:** Yağma, batırma, kazanılan altın; başarımlar.
+
+**Teknik**
+12. **Ses ve müzik (Faz 3):** Dalga, top, martı, liman müziği.
+13. **Performans:** Ağaç/palmiyelerin örneklemeyle (instancing) çizilmesi, uzak adalar için düşük detay.

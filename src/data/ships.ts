@@ -20,16 +20,16 @@ export interface ShipDef {
   masts: number;
 }
 
-// Hız: çok hızlı 30, hızlı 26, orta 22, yavaş 17
-// Dönüş: çok iyi 50, iyi 40, orta 30, kötü 20
+// Hız (birim/sn): çok hızlı 42, hızlı 36, orta 31, yavaş 24
+// Dönüş (derece/sn): çok iyi 46, iyi 38, orta 29, kötü 20
 export const SHIPS: Record<ShipId, ShipDef> = {
   sloop: {
     id: 'sloop',
     name: 'Şalupa',
     hp: 100,
     cannonsPerSide: 3,
-    maxSpeed: 30,
-    turnRateDeg: 50,
+    maxSpeed: 42,
+    turnRateDeg: 46,
     cargo: 20,
     crew: 12,
     price: 0,
@@ -43,8 +43,8 @@ export const SHIPS: Record<ShipId, ShipDef> = {
     name: 'Brigantin',
     hp: 220,
     cannonsPerSide: 6,
-    maxSpeed: 26,
-    turnRateDeg: 40,
+    maxSpeed: 36,
+    turnRateDeg: 38,
     cargo: 45,
     crew: 30,
     price: 2500,
@@ -58,8 +58,8 @@ export const SHIPS: Record<ShipId, ShipDef> = {
     name: 'Fırkateyn',
     hp: 450,
     cannonsPerSide: 11,
-    maxSpeed: 22,
-    turnRateDeg: 30,
+    maxSpeed: 31,
+    turnRateDeg: 29,
     cargo: 80,
     crew: 60,
     price: 9000,
@@ -73,7 +73,7 @@ export const SHIPS: Record<ShipId, ShipDef> = {
     name: 'Kalyon',
     hp: 800,
     cannonsPerSide: 16,
-    maxSpeed: 17,
+    maxSpeed: 24,
     turnRateDeg: 20,
     cargo: 150,
     crew: 100,
