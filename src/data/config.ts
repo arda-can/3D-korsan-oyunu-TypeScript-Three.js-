@@ -61,9 +61,9 @@ export const CONFIG = {
     /** Oyuncu güllesinin taban hasarı. */
     baseDamage: 10,
     /** Bir salvonun yelpaze açıklığı (derece). */
-    fanDeg: 9,
+    fanDeg: 4,
     /** Her güllenin rastgele sapması (± derece). */
-    jitterDeg: 2,
+    jitterDeg: 1.5,
     /** Salvodaki toplar bu süreye yayılarak ateşlenir (sn). */
     salvoStagger: 0.15,
   },

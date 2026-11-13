@@ -1,0 +1,122 @@
+import * as THREE from 'three';
+import type { IslandDef } from '../data/islands';
+
+/**
+ * Dalga tanımları hem shader'da hem de gemilerin yalpalaması için CPU tarafında
+ * kullanılır; ikisi aynı tablodan üretildiği için her zaman uyumludur.
+ */
+export const WAVES = [
+  { dx: 0.8, dz: 0.6, len: 95, amp: 0.85, speed: 1.1 },
+  { dx: -0.45, dz: 0.893, len: 150, amp: 0.6, speed: 0.75 },
+  { dx: 0.3, dz: -0.954, len: 62, amp: 0.32, speed: 1.6 },
+] as const;
+
+const TAU = Math.PI * 2;
+
+export function waveHeight(x: number, z: number, t: number): number {
+  let h = 0;
+  for (const w of WAVES) h += w.amp * Math.sin((TAU / w.len) * (w.dx * x + w.dz * z) + w.speed * t);
+  return h;
+}
+
+const f = (n: number) => n.toFixed(5);
+const WAVE_GLSL = `
+float waveH(vec2 p) {
+  float h = 0.0;
+${WAVES.map(
+  (w) => `  h += ${f(w.amp)} * sin(${f(TAU / w.len)} * (${f(w.dx)} * p.x + ${f(w.dz)} * p.y) + ${f(w.speed)} * uTime);`,
+).join('\n')}
+  return h;
+}`;
+
+const MAX_ISLANDS = 8;
+const SIZE = 2600;
+const SEGMENTS = 200;
+const CELL = SIZE / SEGMENTS;
+
+export class Ocean {
+  readonly mesh: THREE.Mesh;
+  private readonly uniforms = {
+    uTime: { value: 0 },
+    uIslands: { value: [] as THREE.Vector3[] },
+    uDeep: { value: new THREE.Color(0x0f5c9a) },
+    uShallow: { value: new THREE.Color(0x3fd6c6) },
+  };
+
+  constructor(islands: readonly IslandDef[]) {
+    for (let i = 0; i < MAX_ISLANDS; i++) {
+      const isl = islands[i];
+      this.uniforms.uIslands.value.push(isl ? new THREE.Vector3(isl.x, isl.z, isl.radius) : new THREE.Vector3(0, 0, -1e6));
+    }
+
+    const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEGMENTS, SEGMENTS);
+    geo.rotateX(-Math.PI / 2);
+
+    const mat = new THREE.MeshPhongMaterial({
+      color: 0xffffff,
+      flatShading: true,
+      shininess: 70,
+      specular: new THREE.Color(0x4a6a80),
+    });
+    mat.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, this.uniforms);
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+uniform float uTime;
+varying vec2 vWorldXZ;
+varying float vWaveH;
+${WAVE_GLSL}`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+vec4 oceanWorld = modelMatrix * vec4(position, 1.0);
+vWorldXZ = oceanWorld.xz;
+vWaveH = waveH(oceanWorld.xz);
+transformed.y += vWaveH;`,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+uniform float uTime;
+uniform vec3 uIslands[${MAX_ISLANDS}];
+uniform vec3 uDeep;
+uniform vec3 uShallow;
+varying vec2 vWorldXZ;
+varying float vWaveH;`,
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+float shore = 1.0e6;
+for (int i = 0; i < ${MAX_ISLANDS}; i++) {
+  shore = min(shore, distance(vWorldXZ, uIslands[i].xy) - uIslands[i].z);
+}
+// Derinliğe göre renk: kıyıda turkuaz sığlık, açıkta koyu mavi
+float shallow = 1.0 - smoothstep(-8.0, 100.0, shore);
+vec3 waterCol = mix(uDeep, uShallow, shallow * (0.35 + 0.65 * shallow));
+// Dalga tepeleri daha açık
+float crest = smoothstep(0.35, 1.6, vWaveH);
+waterCol = mix(waterCol, waterCol * 1.22 + vec3(0.015, 0.035, 0.05), crest);
+// Kıyıya vuran köpük şeritleri
+float foamBand = step(0.62, sin(shore * 0.55 - uTime * 1.4) * 0.5 + 0.5);
+float foam = (1.0 - smoothstep(2.0, 20.0, shore)) * foamBand;
+waterCol = mix(waterCol, vec3(0.9, 0.97, 1.0), foam * 0.5);
+diffuseColor.rgb = waterCol;`,
+        );
+    };
+
+    this.mesh = new THREE.Mesh(geo, mat);
+    this.mesh.receiveShadow = true;
+    this.mesh.frustumCulled = false;
+  }
+
+  /** Okyanus ızgarası kamerayı takip eder; hücreye yuvarlandığı için dalgalar dünyada sabit kalır. */
+  update(time: number, cx: number, cz: number): void {
+    this.uniforms.uTime.value = time;
+    this.mesh.position.set(Math.round(cx / CELL) * CELL, 0, Math.round(cz / CELL) * CELL);
+  }
+}

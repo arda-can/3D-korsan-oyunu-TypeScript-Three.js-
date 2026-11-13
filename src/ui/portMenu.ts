@@ -1,0 +1,210 @@
+import { CONFIG } from '../data/config';
+import { GOODS, GOOD_IDS } from '../data/goods';
+import type { IslandDef } from '../data/islands';
+import { SHIPS } from '../data/ships';
+import { UPGRADES, UPGRADE_IDS } from '../data/upgrades';
+import { buyGoods, buyPrice, cargoUsed, sellGoods, sellPrice, type MarketState } from '../logic/economy';
+import type { PlayerState } from '../logic/player';
+import { buyUpgrade, checkUpgrade, computeStats, missingHp, repair, repairCost } from '../logic/upgrades';
+import { button, el, fmt } from './dom';
+import type { NoteKind } from './hud';
+
+export interface PortApi {
+  player(): PlayerState;
+  market(): MarketState;
+  day(): number;
+  /** Oyuncu durumu değişti (istatistikleri ve HUD'ı tazele). */
+  changed(): void;
+  closed(): void;
+  notify(text: string, kind?: NoteKind): void;
+}
+
+type Tab = 'market' | 'shipyard' | 'tavern' | 'repair';
+const TAB_NAMES: Record<Tab, string> = { market: 'Pazar', shipyard: 'Tersane', tavern: 'Meyhane', repair: 'Onarım' };
+
+/** Liman menüsü: Pazar, Tersane, Meyhane (adaya göre) ve Onarım sekmeleri. */
+export class PortMenu {
+  private readonly root: HTMLElement;
+  private readonly title: HTMLElement;
+  private readonly sub: HTMLElement;
+  private readonly status: HTMLElement;
+  private readonly tabs: HTMLElement;
+  private readonly body: HTMLElement;
+  private island: IslandDef | null = null;
+  private tab: Tab = 'market';
+
+  constructor(
+    parent: HTMLElement,
+    private readonly api: PortApi,
+  ) {
+    this.root = el('div', 'overlay port', undefined, parent);
+    this.root.hidden = true;
+    const panel = el('div', 'parchment port-panel', undefined, this.root);
+    const head = el('div', 'port-head', undefined, panel);
+    const titles = el('div', undefined, undefined, head);
+    this.title = el('h2', undefined, '', titles);
+    this.sub = el('div', 'dim', '', titles);
+    this.status = el('div', 'port-status', '', head);
+    this.tabs = el('div', 'tabs', undefined, panel);
+    this.body = el('div', 'port-body', undefined, panel);
+    const foot = el('div', 'port-foot', undefined, panel);
+    el('span', 'dim', 'ESC: denize açıl', foot);
+    button('Denize Açıl', () => this.close(), 'btn primary', foot);
+  }
+
+  get isOpen(): boolean {
+    return !this.root.hidden;
+  }
+
+  open(island: IslandDef): void {
+    this.island = island;
+    const avail = this.availableTabs();
+    this.tab = avail[0];
+    this.root.hidden = false;
+    this.render();
+  }
+
+  close(): void {
+    if (this.root.hidden) return;
+    this.root.hidden = true;
+    this.island = null;
+    this.api.closed();
+  }
+
+  private availableTabs(): Tab[] {
+    const s = this.island!.services;
+    const tabs: Tab[] = [];
+    if (s.market) tabs.push('market');
+    if (s.shipyard) tabs.push('shipyard');
+    if (s.tavern) tabs.push('tavern');
+    if (s.repair) tabs.push('repair');
+    return tabs;
+  }
+
+  private render(): void {
+    const isl = this.island;
+    if (!isl) return;
+    const p = this.api.player();
+    const stats = computeStats(p.shipId, p.upgrades);
+    this.title.textContent = isl.name;
+    this.sub.textContent = isl.description;
+    this.status.textContent = `${fmt(p.gold)} altın  ·  Can ${Math.ceil(p.hp)}/${stats.maxHp}  ·  Ambar ${cargoUsed(p.cargo)}/${stats.cargo}`;
+
+    this.tabs.replaceChildren();
+    for (const t of this.availableTabs()) {
+      const b = button(TAB_NAMES[t], () => {
+        this.tab = t;
+        this.render();
+      }, `tab${t === this.tab ? ' active' : ''}`);
+      this.tabs.appendChild(b);
+    }
+
+    this.body.replaceChildren();
+    if (this.tab === 'market') this.renderMarket(isl, p, stats.cargo);
+    else if (this.tab === 'shipyard') this.renderShipyard(isl, p);
+    else if (this.tab === 'tavern') this.renderTavern();
+    else this.renderRepair(isl, p);
+  }
+
+  private act(fn: () => void): void {
+    fn();
+    this.api.changed();
+    this.render();
+  }
+
+  private renderMarket(isl: IslandDef, p: PlayerState, capacity: number): void {
+    const m = this.api.market();
+    const day = this.api.day();
+    const table = el('table', 'grid', undefined, this.body);
+    const hr = el('tr', undefined, undefined, el('thead', undefined, undefined, table));
+    for (const h of ['Mal', 'Ambarda', 'Alış', 'Satış', '', '']) el('th', undefined, h, hr);
+    const tb = el('tbody', undefined, undefined, table);
+    const free = capacity - cargoUsed(p.cargo);
+
+    for (const g of GOOD_IDS) {
+      const bp = buyPrice(isl, g, day, m)!;
+      const sp = sellPrice(isl, g, day, m)!;
+      const base = isl.prices![g];
+      const tr = el('tr', undefined, undefined, tb);
+      const name = el('td', 'good', undefined, tr);
+      const dot = el('i', 'good-dot', undefined, name);
+      dot.style.background = GOODS[g].color;
+      el('span', undefined, GOODS[g].name, name);
+      el('td', 'num', String(p.cargo[g]), tr);
+      // Taban fiyata göre ucuz/pahalı ipucu
+      const trend = bp < base * 0.9 ? ' ▼' : bp > base * 1.1 ? ' ▲' : '';
+      el('td', `num${trend === ' ▼' ? ' cheap' : trend === ' ▲' ? ' dear' : ''}`, `${bp}${trend}`, tr);
+      el('td', 'num', String(sp), tr);
+
+      const buyTd = el('td', 'actions', undefined, tr);
+      for (const n of [1, 5]) {
+        const b = button(`Al ${n}`, () => this.act(() => {
+          const r = buyGoods(p, m, isl, g, n, day, capacity);
+          if (!r.ok) this.api.notify(r.reason === 'cargoFull' ? 'Ambar dolu!' : 'Altın yetmiyor!', 'bad');
+        }), 'btn small', buyTd);
+        b.disabled = free <= 0 || p.gold < bp;
+      }
+      const sellTd = el('td', 'actions', undefined, tr);
+      const s1 = button('Sat 1', () => this.act(() => void sellGoods(p, m, isl, g, 1, day)), 'btn small', sellTd);
+      const sAll = button('Hepsini Sat', () => this.act(() => {
+        const r = sellGoods(p, m, isl, g, p.cargo[g], day);
+        if (r.ok) this.api.notify(`${r.qty} ${GOODS[g].name} satıldı: +${fmt(r.total)} altın`, 'good');
+      }), 'btn small', sellTd);
+      s1.disabled = sAll.disabled = p.cargo[g] <= 0;
+    }
+    el('div', 'dim note-line', 'Fiyatlar her gün ±%20 dalgalanır. Bir malı çok satarsan burada fiyatı geçici olarak düşer.', this.body);
+  }
+
+  private renderShipyard(isl: IslandDef, p: PlayerState): void {
+    el('div', 'ship-line', `Gemin: ${SHIPS[p.shipId].name}`, this.body);
+    const table = el('table', 'grid', undefined, this.body);
+    const tb = el('tbody', undefined, undefined, table);
+    for (const id of UPGRADE_IDS) {
+      const def = UPGRADES[id];
+      const level = p.upgrades[id];
+      const check = checkUpgrade(p, id, isl);
+      const tr = el('tr', undefined, undefined, tb);
+      el('td', 'good', def.name, tr);
+      const pips = el('td', 'pips', undefined, tr);
+      for (let i = 0; i < CONFIG.upgrades.maxLevel; i++) {
+        el('i', `pip${i < level ? ' on' : ''}${i >= isl.maxUpgradeLevel ? ' locked' : ''}`, undefined, pips);
+      }
+      el('td', 'dim', `${def.effectLabel} / seviye`, tr);
+      const td = el('td', 'actions', undefined, tr);
+      if (check.ok || check.reason === 'gold') {
+        const b = button(`Geliştir · ${fmt(check.cost)} altın`, () => this.act(() => {
+          if (buyUpgrade(p, id, isl).ok) this.api.notify(`${def.name} seviye ${p.upgrades[id]} oldu`, 'good');
+        }), 'btn small wide', td);
+        b.disabled = !check.ok;
+      } else if (check.reason === 'max') {
+        el('span', 'dim', 'En üst seviye', td);
+      } else {
+        el('span', 'dim', "Seviye 4-5 yalnızca Fırtına Burnu'nda", td);
+      }
+    }
+    el('div', 'dim note-line', 'Yeni gemi satın alma Faz 2\'de eklenecek.', this.body);
+  }
+
+  private renderTavern(): void {
+    el('div', 'tavern', 'Meyhane şimdilik sessiz. Mürettebat kiralama ve söylentiler ilerideki sürümlerde gelecek.', this.body);
+  }
+
+  private renderRepair(isl: IslandDef, p: PlayerState): void {
+    const missing = missingHp(p);
+    const cost = repairCost(p, isl);
+    const box = el('div', 'repair', undefined, this.body);
+    el('div', undefined, `Eksik can: ${missing}`, box);
+    el('div', 'dim', `Ücret: eksik can başına ${isl.repairCostPerHp} altın${isl.repairCostPerHp < 2 ? ' (ucuz onarım!)' : ''}`, box);
+    if (missing <= 0) {
+      el('div', 'ok', 'Gemin sapasağlam.', box);
+      return;
+    }
+    const affordable = Math.min(missing, Math.floor(p.gold / isl.repairCostPerHp));
+    const label = affordable >= missing ? `Tamamını Onar · ${fmt(cost)} altın` : `Yettiği Kadar Onar (${affordable} can) · ${fmt(affordable * isl.repairCostPerHp)} altın`;
+    const b = button(label, () => this.act(() => {
+      const r = repair(p, isl);
+      if (r.repaired > 0) this.api.notify(`${r.repaired} can onarıldı: -${fmt(r.cost)} altın`, 'good');
+    }), 'btn primary', box);
+    b.disabled = affordable <= 0;
+  }
+}

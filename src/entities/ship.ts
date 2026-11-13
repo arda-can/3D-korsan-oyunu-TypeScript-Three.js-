@@ -1,0 +1,179 @@
+import { CONFIG } from '../data/config';
+import type { EnemyDef } from '../data/enemies';
+import type { Faction } from '../data/types';
+import type { AiState } from '../ai/enemyFsm';
+import type { Side } from '../logic/combat';
+import type { Loot } from '../logic/loot';
+import { angleDiff, clamp, lerp } from '../logic/mathx';
+import type { Handling, Kinematics } from '../logic/sailing';
+import { WHITE_FLAG, buildShipModel, type ShipModelSpec, type ShipView } from '../render/shipModel';
+import { waveHeight } from '../world/ocean';
+
+export interface ShipOptions {
+  faction: Faction;
+  spec: ShipModelSpec;
+  x: number;
+  z: number;
+  heading: number;
+  maxSpeed: number;
+  /** rad/sn */
+  turnRate: number;
+  hp: number;
+  maxHp: number;
+  crew: number;
+  cannonsPerSide: number;
+  damage: number;
+  reloadSec: number;
+}
+
+const SAIL_SET = [0.12, 0.55, 1];
+
+export class Ship {
+  private static nextId = 1;
+  readonly id = Ship.nextId++;
+  readonly kin: Kinematics;
+  readonly prev = { x: 0, z: 0, heading: 0 };
+  handling: Handling;
+  rudder = 0;
+  hp: number;
+  maxHp: number;
+  crew: number;
+  maxCrew: number;
+  cannonsPerSide: number;
+  damage: number;
+  reloadSec: number;
+  readonly reload: Record<Side, number> = { port: 0, starboard: 0 };
+  readonly length: number;
+  readonly width: number;
+  readonly faction: Faction;
+  readonly view: ShipView;
+  /** Batış animasyonu süresi; batmıyorsa -1. */
+  sinkT = -1;
+  private roll = 0;
+  private pitch = 0;
+  private sailAmt = 0.12;
+
+  constructor(o: ShipOptions) {
+    this.kin = { x: o.x, z: o.z, heading: o.heading, speed: 0, sail: 0 };
+    this.handling = { maxSpeed: o.maxSpeed, turnRate: o.turnRate };
+    this.hp = o.hp;
+    this.maxHp = o.maxHp;
+    this.crew = o.crew;
+    this.maxCrew = o.crew;
+    this.cannonsPerSide = o.cannonsPerSide;
+    this.damage = o.damage;
+    this.reloadSec = o.reloadSec;
+    this.length = o.spec.length;
+    this.width = o.spec.width;
+    this.faction = o.faction;
+    this.view = buildShipModel(o.spec, o.faction);
+    this.savePrev();
+  }
+
+  get sinking(): boolean {
+    return this.sinkT >= 0;
+  }
+
+  /** İsabet testi için yön ve ölçüler. */
+  get box() {
+    return { x: this.kin.x, z: this.kin.z, heading: this.kin.heading, length: this.length, width: this.width };
+  }
+
+  savePrev(): void {
+    this.prev.x = this.kin.x;
+    this.prev.z = this.kin.z;
+    this.prev.heading = this.kin.heading;
+  }
+
+  teleport(x: number, z: number, heading: number): void {
+    this.kin.x = x;
+    this.kin.z = z;
+    this.kin.heading = heading;
+    this.kin.speed = 0;
+    this.kin.sail = 0;
+    this.rudder = 0;
+    this.savePrev();
+  }
+
+  tickReload(dt: number): void {
+    this.reload.port = Math.max(0, this.reload.port - dt);
+    this.reload.starboard = Math.max(0, this.reload.starboard - dt);
+  }
+
+  showWhiteFlag(): void {
+    this.view.flagMat.color.set(WHITE_FLAG);
+    this.view.flagMat.emissive.set(WHITE_FLAG);
+    this.view.flagPivot.scale.setScalar(1.7);
+  }
+
+  /** Görünümü fizik durumuna göre günceller (ara değerleme, dalga yalpası, yelkenler, bayrak). */
+  syncView(alpha: number, waveTime: number, windDir: number, dt: number): void {
+    const x = lerp(this.prev.x, this.kin.x, alpha);
+    const z = lerp(this.prev.z, this.kin.z, alpha);
+    const h = this.prev.heading + angleDiff(this.kin.heading, this.prev.heading) * alpha;
+    const fx = Math.sin(h);
+    const fz = Math.cos(h);
+    const hl = this.length * 0.45;
+    const hw = this.width * 0.5;
+
+    const bow = waveHeight(x + fx * hl, z + fz * hl, waveTime);
+    const stern = waveHeight(x - fx * hl, z - fz * hl, waveTime);
+    const left = waveHeight(x + fz * hw, z - fx * hw, waveTime);
+    const right = waveHeight(x - fz * hw, z + fx * hw, waveTime);
+    const speedFrac = this.handling.maxSpeed > 0 ? this.kin.speed / this.handling.maxSpeed : 0;
+
+    const k = 1 - Math.exp(-6 * dt);
+    this.pitch = lerp(this.pitch, Math.atan2(stern - bow, hl * 2), k);
+    this.roll = lerp(this.roll, Math.atan2(left - right, hw * 2) * 0.7 + this.rudder * 0.09 * speedFrac, k);
+
+    let y = (bow + stern + left + right) * 0.25 * 0.7;
+    let roll = this.roll;
+    let pitch = this.pitch;
+    if (this.sinkT >= 0) {
+      // Gemi yavaşça yan yatıp batar
+      const p = clamp(this.sinkT / CONFIG.death.sinkDuration, 0, 1);
+      roll += (this.id % 2 === 0 ? 1 : -1) * p * 1.2;
+      pitch -= p * 0.28;
+      y -= p * p * (this.view.deckY + this.length * 0.5);
+    }
+
+    const v = this.view;
+    v.root.position.set(x, y, z);
+    v.root.rotation.y = h;
+    v.tilt.rotation.x = pitch;
+    v.tilt.rotation.z = roll;
+
+    // Yelkenler: kademeye göre açılır, rüzgâra göre şişer ve döner
+    this.sailAmt = lerp(this.sailAmt, SAIL_SET[clamp(this.kin.sail, 0, 2)], 1 - Math.exp(-3 * dt));
+    const rel = angleDiff(windDir, h);
+    const billow = clamp(0.25 + 0.75 * Math.cos(rel), -0.4, 1);
+    const flutter = 1 + Math.sin(waveTime * 3 + this.id) * 0.05;
+    for (const s of v.sails) {
+      s.scale.y = this.sailAmt;
+      s.scale.z = billow * flutter;
+    }
+    const yaw = Math.sin(rel) * 0.45;
+    for (const pv of v.sailPivots) pv.rotation.y = yaw;
+    v.flagPivot.rotation.y = rel + Math.sin(waveTime * 7 + this.id * 1.3) * 0.18;
+  }
+}
+
+/** Düşman gemisi: tip tanımı, AI durumu ve taşıdığı ganimet. */
+export class Enemy extends Ship {
+  ai: AiState = 'wander';
+  aiTime = 0;
+  /** Oyuncu bu gemiye ateş etti. */
+  provoked = false;
+  plundered = false;
+  wp = { x: 0, z: 0 };
+  /** Oyuncudan uzakta, işi bitmiş halde geçen süre (temizlik için). */
+  idleFar = 0;
+
+  constructor(
+    readonly def: EnemyDef,
+    opts: ShipOptions,
+    public loot: Loot,
+  ) {
+    super(opts);
+  }
+}
