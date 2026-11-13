@@ -17,7 +17,11 @@ export type IslandId =
   | 'bakirTepe'
   | 'yildizAtolu'
   | 'cingirakAdasi'
-  | 'fenerAdasi';
+  | 'fenerAdasi'
+  | 'kuzeyFeneri'
+  | 'inciLagunu'
+  | 'romIskelesi'
+  | 'kizilKayaliklar';
 export type EnemyTypeId =
   | 'merchantSloop'
   | 'merchantGalleon'

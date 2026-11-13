@@ -83,12 +83,12 @@ describe('düşman durum makinesi', () => {
 describe('doğma kuralları', () => {
   const islands = activeIslands(1);
 
-  it('haritada aynı anda 14-22 düşman; ilerledikçe artar', () => {
+  it('haritada aynı anda 32-44 gemi; ilerledikçe artar', () => {
     expect(desiredEnemyCount(0)).toBe(CONFIG.spawn.minEnemies);
     expect(desiredEnemyCount(CONFIG.spawn.plunderPerExtraEnemy)).toBe(CONFIG.spawn.minEnemies + 1);
     expect(desiredEnemyCount(1000)).toBe(CONFIG.spawn.maxEnemies);
-    expect(CONFIG.spawn.minEnemies).toBeGreaterThanOrEqual(14);
-    expect(CONFIG.spawn.maxEnemies).toBeLessThanOrEqual(22);
+    expect(CONFIG.spawn.minEnemies).toBe(32);
+    expect(CONFIG.spawn.maxEnemies).toBe(44);
     let prev = 0;
     for (let p = 0; p < 40; p++) {
       const n = desiredEnemyCount(p);
@@ -142,6 +142,42 @@ describe('doğma kuralları', () => {
 
   it('tek ada varsa doğma noktası yoktur', () => {
     expect(pickSpawnPoint(mulberry32(1), islands.slice(0, 1), 0, 0)).toBeNull();
+  });
+
+  it('yakın trafik dört dış adada da görüş dışında, yerel menzilde ve diğer gemilerden açık doğar', () => {
+    for (const isl of islands.filter((i) => Math.max(Math.abs(i.x), Math.abs(i.z)) > 3000)) {
+      const rng = mulberry32(77);
+      const player = { x: isl.x, z: isl.z + isl.radius + 80 };
+      const occupied: { x: number; z: number }[] = [];
+      for (let i = 0; i < CONFIG.spawn.nearbyEnemies; i++) {
+        const sp = pickSpawnPoint(rng, islands, player.x, player.z, CONFIG.spawn.minPlayerDist, 160, {
+          maxPlayerDist: CONFIG.spawn.nearbyRange, occupied,
+        });
+        expect(sp, isl.id).not.toBeNull();
+        const d = dist(player.x, player.z, sp!.x, sp!.z);
+        expect(d).toBeGreaterThanOrEqual(CONFIG.spawn.minPlayerDist);
+        expect(d).toBeLessThanOrEqual(CONFIG.spawn.nearbyRange);
+        expect(isClearOfIslands(islands, sp!.x, sp!.z, 70)).toBe(true);
+        expect(occupied.every((p) => dist(p.x, p.z, sp!.x, sp!.z) >= CONFIG.spawn.shipSpacing)).toBe(true);
+        occupied.push(sp!);
+      }
+    }
+  });
+
+  it('başlangıç limanının çevresine üst üste binmeden sekiz gemi yerleşir', () => {
+    const rng = mulberry32(52);
+    const occupied: { x: number; z: number }[] = [];
+    for (let i = 0; i < CONFIG.spawn.nearbyEnemies; i++) {
+      const sp = pickSpawnPoint(rng, islands, 0, 210, 420, 160, { maxPlayerDist: 1300, occupied });
+      expect(sp).not.toBeNull();
+      expect(dist(0, 210, sp!.x, sp!.z)).toBeLessThanOrEqual(1300);
+      expect(occupied.every((p) => dist(p.x, p.z, sp!.x, sp!.z) >= CONFIG.spawn.shipSpacing)).toBe(true);
+      occupied.push(sp!);
+    }
+  });
+
+  it('uygun yerel rota yoksa görüş içinde gemi doğurmak yerine null döner', () => {
+    expect(pickSpawnPoint(mulberry32(1), islands, 0, 0, 1500, 160, { maxPlayerDist: 100 })).toBeNull();
   });
 
   it('dolaşma hedefi bir adanın açıklarındadır, adanın içinde değil', () => {

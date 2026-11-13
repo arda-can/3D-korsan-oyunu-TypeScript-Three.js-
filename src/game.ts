@@ -23,9 +23,12 @@ import { createWind, updateWind, windMultiplier, type WindState } from './logic/
 import { FixedLoop } from './loop';
 import { FollowCamera } from './render/camera';
 import { Effects } from './render/effects';
+import { pixelRatioFor } from './render/quality';
 import { buildBroadsideGuide, type BroadsideGuide } from './render/shipModel';
 import { DebugPanel } from './ui/debug';
 import { describeGoods, fmt } from './ui/dom';
+import { TUTORIAL_STEPS, TutorialState, isTutorialDone, setTutorialDone } from './logic/tutorial';
+import { TutorialPanel } from './ui/tutorialPanel';
 import { Hud, Notifications } from './ui/hud';
 import { ShipBars, type BarEntry } from './ui/shipBars';
 import { BigMap, Minimap, type MapData } from './ui/maps';
@@ -82,7 +85,8 @@ export class Game {
   private readonly bigMap: BigMap;
   private readonly portMenu: PortMenu;
   private readonly menus: Menus;
-  private readonly debug: DebugPanel;
+  private readonly debug: DebugPanel | null;
+  private readonly tutorialPanel: TutorialPanel;
   readonly settings: Settings = loadSettings();
 
   // Oturum durumu
@@ -109,10 +113,15 @@ export class Game {
   private boardTarget: Enemy | null = null;
   private reopenPort: IslandDef | null = null;
   private frameCount = 0;
+  private tutorial: TutorialState | null = null;
+  private shotsFired = 0;
+  private portVisits = 0;
+  private readonly debugEnabled: boolean;
 
-  constructor(container: HTMLElement, ui: HTMLElement) {
+  constructor(container: HTMLElement, ui: HTMLElement, opts: { debug?: boolean } = {}) {
+    this.debugEnabled = opts.debug ?? false;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(pixelRatioFor(window.devicePixelRatio, window.innerWidth, window.innerHeight, this.settings.quality.resolution));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -124,6 +133,7 @@ export class Game {
 
     this.cam = new FollowCamera(window.innerWidth / window.innerHeight);
     this.sun = new SunRig(this.scene);
+    this.sun.sun.castShadow = this.settings.quality.shadows;
     this.ocean = new Ocean(this.islands);
     this.scene.add(this.ocean.mesh);
     for (const def of this.islands) this.scene.add(buildIsland(def));
@@ -142,8 +152,16 @@ export class Game {
       closed: () => this.closePort(),
       notify: (t, k) => this.notes.push(t, k),
     });
+    this.tutorialPanel = new TutorialPanel(ui, () => this.endTutorial());
     this.menus = new Menus(ui, {
       settings: this.settings,
+      debug: this.debugEnabled,
+      qualityChanged: () => this.applyQuality(),
+      restartTutorial: () => {
+        setTutorialDone(this.storage, false);
+        this.notes.push('Öğretici bir sonraki oyunda / devamda yeniden başlayacak', 'info');
+        this.pendingTutorial = true;
+      },
       hasSave: () => loadGame(this.storage) !== null,
       newGame: () => this.newGame(),
       continueGame: () => this.continueGame(),
@@ -154,21 +172,32 @@ export class Game {
       },
       toMainMenu: () => this.toMainMenu(),
     });
-    this.debug = new DebugPanel(ui, {
-      info: () => this.debugInfo(),
-      addGold: (n) => {
-        this.ps.gold += n;
-        this.notes.push(`+${fmt(n)} altın (hata ayıklama)`, 'good');
-      },
-      toggleGod: () => (this.god = !this.god),
-      spawn: (type) => this.debugSpawn(type),
-      spawnTypes: () => activeEnemies().map((e) => ({ id: e.id, name: e.name })),
-    });
+    this.debug = this.debugEnabled
+      ? new DebugPanel(ui, {
+          info: () => this.debugInfo(),
+          addGold: (n) => {
+            this.ps.gold += n;
+            this.notes.push(`+${fmt(n)} altın (hata ayıklama)`, 'good');
+          },
+          toggleGod: () => (this.god = !this.god),
+          spawn: (type) => this.debugSpawn(type),
+          spawnTypes: () => activeEnemies().map((e) => ({ id: e.id, name: e.name })),
+        })
+      : null;
 
     window.addEventListener('resize', () => {
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.applyQuality();
       this.cam.resize(window.innerWidth / window.innerHeight);
     });
+    // Sekme arka plana alınınca veya pencere odağı kaybolunca oyun duraklar.
+    // Geri dönünce kendiliğinden devam ETMEZ: oyuncu "Devam"a basar.
+    const autoPause = () => {
+      if (this.mode === 'playing') this.pause('Pencere arka plana alındı. Hazır olduğunda devam et.');
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) autoPause();
+    });
+    window.addEventListener('blur', autoPause);
     window.addEventListener('beforeunload', () => {
       if (this.mode !== 'menu') this.save();
     });
@@ -189,14 +218,25 @@ export class Game {
     this.loop.start();
   }
 
+  /** Kalite ayarlarını (çözünürlük, gölge) ve pencere boyutunu çizime uygular. */
+  applyQuality(): void {
+    const q = this.settings.quality;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setPixelRatio(pixelRatioFor(window.devicePixelRatio, w, h, q.resolution));
+    this.renderer.setSize(w, h);
+    this.sun.sun.castShadow = q.shadows;
+  }
+
   // ---------------------------------------------------------------- oturum
 
   newGame(): void {
     clearSave(this.storage);
     this.startSession(createNewPlayer(), null, 0, createWind(this.rng), createMarket());
     this.enterPlay();
-    this.notes.push('Kızıl Liman\'dan denize açıldın. W ile yelken aç!', 'info');
+    this.notes.push('Kızıl Liman\'dan denize açıldın', 'info');
     this.save();
+    if (!isTutorialDone(this.storage) || this.pendingTutorial) this.startTutorial();
   }
 
   continueGame(): void {
@@ -210,9 +250,14 @@ export class Game {
     this.startSession(data.player, data.pos, data.timeSec, data.wind, data.market);
     this.enterPlay();
     this.notes.push('Kaldığın yerden devam', 'info');
+    if (this.pendingTutorial) this.startTutorial();
   }
 
   private enterPlay(): void {
+    this.tutorial = null;
+    this.tutorialPanel.hide();
+    this.shotsFired = 0;
+    this.portVisits = 0;
     this.mode = 'playing';
     this.menus.hide();
     this.bigMap.hide();
@@ -240,13 +285,16 @@ export class Game {
     this.lastDay = dayOf(timeSec);
     this.god = false;
     this.borderDepth = 0;
+    this.spawnTimer = 0;
     const p = pos ?? this.portSpawn(ps.lastPort);
     this.createPlayerShip(p.x, p.z, p.heading);
     this.cam.snapTo(p.x, p.z, p.heading);
     this.portLock = this.islands.find((i) => inPortZone(i, p.x, p.z))?.id ?? null;
     // Dünyayı baştan doldur
     const want = desiredEnemyCount(ps.stats.plundered + ps.stats.sunk);
-    for (let i = 0; i < want; i++) this.spawnRandomEnemy(380);
+    // İlk yelken açışta da trafik görülsün; kalan gemiler dünya rotalarını doldurur.
+    for (let i = 0; i < CONFIG.spawn.nearbyEnemies; i++) this.spawnRandomEnemy(420, 1300);
+    for (let i = this.enemies.length; i < want; i++) this.spawnRandomEnemy();
   }
 
   private clearEntities(): void {
@@ -316,10 +364,36 @@ export class Game {
     });
   }
 
-  private pause(): void {
+  private pause(note?: string): void {
     this.mode = 'paused';
     this.save();
-    this.menus.showPause();
+    this.menus.showPause(note);
+  }
+
+  // ---------------------------------------------------------------- öğretici
+
+  private pendingTutorial = false;
+
+  private startTutorial(): void {
+    this.pendingTutorial = false;
+    this.tutorial = new TutorialState({ shots: this.shotsFired, plundered: this.ps.stats.plundered, ports: this.portVisits });
+    this.showTutorialStep();
+  }
+
+  private showTutorialStep(): void {
+    const t = this.tutorial;
+    if (!t || !t.step) {
+      this.tutorialPanel.hide();
+      return;
+    }
+    this.tutorialPanel.show(t.step, t.index, TUTORIAL_STEPS.length);
+  }
+
+  private endTutorial(): void {
+    this.tutorial?.skip();
+    this.tutorial = null;
+    this.tutorialPanel.hide();
+    setTutorialDone(this.storage, true);
   }
 
   private resume(): void {
@@ -365,16 +439,19 @@ export class Game {
     return e;
   }
 
-  private spawnRandomEnemy(minPlayerDist: number = CONFIG.spawn.minPlayerDist): void {
+  private spawnRandomEnemy(minPlayerDist: number = CONFIG.spawn.minPlayerDist, maxPlayerDist = Infinity): Enemy | null {
     const pool = activeEnemies();
     const navy = pool.filter((d) => d.faction === 'navy');
     const others = pool.filter((d) => d.faction !== 'navy');
     const progress = this.ps.stats.plundered + this.ps.stats.sunk;
     const group = navy.length > 0 && (others.length === 0 || this.rng() < navyChance(progress)) ? navy : others;
-    if (group.length === 0) return;
+    if (group.length === 0) return null;
     const def = pickWeighted(this.rng, group, (d) => d.spawnWeight);
-    const sp = pickSpawnPoint(this.rng, this.islands, this.player.kin.x, this.player.kin.z, minPlayerDist);
-    if (sp) this.spawnEnemy(def, sp.x, sp.z, sp.heading);
+    const sp = pickSpawnPoint(this.rng, this.islands, this.player.kin.x, this.player.kin.z, minPlayerDist, 160, {
+      maxPlayerDist,
+      occupied: this.enemies.filter((e) => !e.sinking).map((e) => e.kin),
+    });
+    return sp ? this.spawnEnemy(def, sp.x, sp.z, sp.heading) : null;
   }
 
   private debugSpawn(type: EnemyTypeId): void {
@@ -418,7 +495,10 @@ export class Game {
       this.balls.push(b);
     }
     ship.reload[side] = ship.reloadSec;
-    if (fromPlayer) this.cam.addShake(0.35 + Math.min(1.2, ship.cannonsPerSide * 0.08));
+    if (fromPlayer) {
+      this.shotsFired++;
+      this.cam.addShake(0.35 + Math.min(1.2, ship.cannonsPerSide * 0.08));
+    }
   }
 
   /** Aynı gemiye kısa sürede inen hasarlar tek sayıda toplanıp gösterilir. */
@@ -499,6 +579,7 @@ export class Game {
     this.player.kin.speed = 0;
     this.player.kin.sail = 0;
     this.portLock = isl.id;
+    this.portVisits++;
     this.save();
     this.portMenu.open(isl);
   }
@@ -767,8 +848,23 @@ export class Game {
     this.spawnTimer -= dt;
     if (this.spawnTimer > 0) return;
     this.spawnTimer = 2.5;
-    const active = this.enemies.filter((e) => !e.sinking).length;
-    if (active < desiredEnemyCount(this.ps.stats.plundered + this.ps.stats.sunk)) this.spawnRandomEnemy();
+    const active = this.enemies.filter((e) => !e.sinking);
+    const p = this.player.kin;
+    const nearby = active.filter((e) => e.ai !== 'released' && e.ai !== 'surrendered'
+      && dist(p.x, p.z, e.kin.x, e.kin.z) < CONFIG.spawn.nearbyRange).length;
+    const want = desiredEnemyCount(this.ps.stats.plundered + this.ps.stats.sunk);
+    if (active.length < want) {
+      this.spawnRandomEnemy(CONFIG.spawn.minPlayerDist, nearby < CONFIG.spawn.nearbyEnemies ? CONFIG.spawn.nearbyRange : Infinity);
+    } else if (nearby < CONFIG.spawn.nearbyEnemies) {
+      // Görüş ve mini harita dışındaki dokunulmamış trafiği yeni bölgeye dağıt.
+      const far = active.filter((e) => e.ai === 'wander' && !e.provoked && e.hp === e.maxHp
+        && dist(p.x, p.z, e.kin.x, e.kin.z) > CONFIG.spawn.recycleDist)
+        .sort((a, b) => dist(p.x, p.z, b.kin.x, b.kin.z) - dist(p.x, p.z, a.kin.x, a.kin.z))[0];
+      if (far && this.spawnRandomEnemy(CONFIG.spawn.minPlayerDist, CONFIG.spawn.nearbyRange)) {
+        this.removeShip(far);
+        this.enemies = this.enemies.filter((e) => e !== far);
+      }
+    }
   }
 
   /** Dümen suyu köpüğü ve hasarlı gemilerden duman. */
@@ -801,7 +897,7 @@ export class Game {
 
   private handleInput(): void {
     const inp = this.input;
-    if (inp.wasPressed('F1')) this.debug.toggle();
+    if (this.debug && inp.wasPressed('F1')) this.debug.toggle();
     const pl = this.player;
 
     switch (this.mode) {
@@ -988,7 +1084,23 @@ export class Game {
       this.bars.update(this.cam.camera, entries, frameDt);
       this.flushDamage(frameDt);
     }
-    this.debug.update(frameDt);
+    this.debug?.update(frameDt);
+
+    // Öğretici yalnızca oyun akarken ilerler
+    if (this.tutorial && this.mode === 'playing') {
+      const k = pl.kin;
+      const advanced = this.tutorial.update({
+        dt: frameDt,
+        sail: k.sail,
+        heading: k.heading,
+        speedFrac: pl.handling.maxSpeed > 0 ? k.speed / pl.handling.maxSpeed : 0,
+        shotsFired: this.shotsFired,
+        plundered: this.ps.stats.plundered,
+        portVisits: this.portVisits,
+      });
+      if (this.tutorial.done) this.endTutorial();
+      else if (advanced) this.showTutorialStep();
+    }
 
     this.renderer.render(this.scene, this.cam.camera);
     this.input.endFrame();

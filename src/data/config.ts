@@ -9,7 +9,7 @@ export const CONFIG = {
   phase: 1 as Phase,
 
   world: {
-    size: 6000,
+    size: 8000,
     /** Kenardan bu kadar içeride akıntı ve sis başlar. */
     borderZone: 220,
     /** Sınır akıntısının en yüksek itme hızı (birim/sn). En hızlı geminin hızından büyük olmalı. */
@@ -118,12 +118,19 @@ export const CONFIG = {
   },
 
   spawn: {
-    minEnemies: 14,
-    maxEnemies: 22,
+    minEnemies: 32,
+    maxEnemies: 44,
+    /** Oyuncunun çevresinde hedeflenen hareketli gemi trafiği. */
+    nearbyEnemies: 8,
+    nearbyRange: 1800,
+    /** Yalnızca bu mesafeden uzaktaki, savaşa girmemiş gemiler yeniden dağıtılır. */
+    recycleDist: 2800,
+    /** Yeni gemilerin üst üste doğmasını önler. */
+    shipSpacing: 150,
     /** Her bu kadar yağmada hedef düşman sayısı 1 artar. */
     plunderPerExtraEnemy: 2,
     /** Düşman, oyuncudan en az bu kadar uzakta doğar. */
-    minPlayerDist: 700,
+    minPlayerDist: 1500,
     navyChanceBase: 0.25,
     navyChancePerPlunder: 0.02,
     navyChanceMax: 0.5,

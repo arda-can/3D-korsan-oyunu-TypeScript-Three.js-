@@ -661,6 +661,10 @@ body {
   accent-color: var(--gold);
 }
 
+.setting.disabled {
+  opacity: 0.45;
+}
+
 .setting-val {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -790,4 +794,77 @@ body {
 .dmg.taken {
   color: #ff7b6b;
   font-size: 20px;
+}
+
+/* ------------------------------------------------------------ öğretici */
+
+.tutorial {
+  position: absolute;
+  top: 150px;
+  left: 14px;
+  width: 262px;
+  padding: 10px 12px 10px;
+  pointer-events: auto;
+  z-index: 12;
+}
+
+.tutorial.flash {
+  animation: tut-flash 0.7s ease-out;
+}
+
+@keyframes tut-flash {
+  from {
+    box-shadow: 0 0 0 3px rgba(255, 210, 63, 0.9), 0 4px 14px rgba(0, 0, 0, 0.35);
+  }
+}
+
+.tutorial-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+
+.tutorial-title {
+  margin: 4px 0 3px;
+  font-size: 17px;
+  font-weight: bold;
+  color: var(--gold);
+}
+
+.tutorial-text {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.tutorial-pips {
+  display: flex;
+  gap: 4px;
+  margin: 8px 0 6px;
+}
+
+.tutorial-pips .pip.now {
+  border-color: var(--gold);
+  box-shadow: 0 0 6px rgba(255, 210, 63, 0.7);
+}
+
+.tutorial-skip {
+  opacity: 0.8;
+}
+
+.setting.choice {
+  grid-template-columns: 110px 1fr;
+}
+
+.choice-group {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+}
+
+.choice-group .btn.picked {
+  background: linear-gradient(#c8372d, #8b1e1e);
+  border-color: #fff3b0;
 }

@@ -1,0 +1,377 @@
+// `npm run e2e`: üretim derlemesinde kritik senaryolar. Çıkış kodu 0 = hepsi geçti.
+import { BASE, clickText, ev, launchBrowser, newPage, openFresh, sleep, startNewGame, startServer, waitSim } from './harness.mjs';
+
+const only = process.argv[2]; // örn: `npm run e2e -- tab`
+const results = [];
+
+function check(name, ok, detail = '') {
+  results.push({ name, ok });
+  console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  — ${detail}` : ''}`);
+}
+
+const scenarios = [];
+const scenario = (name, fn) => scenarios.push({ name, fn });
+
+// ------------------------------------------------------------------ senaryolar
+
+scenario('üretim kapısı: hata ayıklama kapalı', async ({ browser }) => {
+  const { page, problems } = await newPage(browser);
+  await page.goto(`${BASE}/`, { waitUntil: 'load' });
+  await page.waitForSelector('.menu-panel .btn', { timeout: 30000 });
+  // Not: <div id="game"> elemanı tarayıcıda window.game olarak çözülür; oyun nesnesi olup olmadığına bakıyoruz.
+  check('oyun nesnesi (window.game) üretimde açık değil', await ev(page, () => typeof window.game?.step !== 'function'));
+  await page.keyboard.press('F1');
+  await sleep(200);
+  check('F1 paneli üretimde yok', await ev(page, () => document.querySelector('.debug') === null));
+  check('ana menü: Yeni Oyun var, kayıt yokken Devam Et kapalı', await ev(page, () => {
+    const b = [...document.querySelectorAll('.menu-panel .btn')];
+    return b.some((x) => x.textContent === 'Yeni Oyun') && b.find((x) => x.textContent === 'Devam Et').disabled;
+  }));
+  check('konsol temiz', problems.length === 0, problems.join(' | '));
+  await page.close();
+});
+
+scenario('yeni oyun ve temel kontroller', async ({ browser }) => {
+  const { page, problems } = await newPage(browser);
+  await openFresh(page);
+  await startNewGame(page, { skipTutorial: false });
+  check('oyun başladı, başlangıç altını 100', await ev(page, () => window.game.mode === 'playing' && window.game.ps.gold === 100));
+  check('öğretici 1. adımda ("Yelkeni aç")', await ev(page, () => document.querySelector('.tutorial-title')?.textContent === 'Yelkeni aç'));
+  // Basışlar kare başına bir kez okunur: ilk basışın işlendiğini bekleyip ikincisini gönder
+  await page.keyboard.press('KeyW');
+  await page.waitForFunction(() => window.game.player.kin.sail >= 1, { timeout: 5000 });
+  await page.keyboard.press('KeyW');
+  await page.waitForFunction(() => window.game.player.kin.sail >= 2, { timeout: 5000 });
+  await waitSim(page, 5);
+  const s = await ev(page, () => ({ ...window.game.player.kin, max: window.game.player.handling.maxSpeed }));
+  check('W W: tam yelken, hız azami hıza yaklaşır', s.sail === 2 && s.speed > s.max * 0.9, `hız ${s.speed.toFixed(1)}/${s.max.toFixed(1)}`);
+  const h0 = await ev(page, () => window.game.player.kin.heading);
+  await page.keyboard.down('KeyA');
+  await waitSim(page, 1);
+  await page.keyboard.up('KeyA');
+  const h1 = await ev(page, () => window.game.player.kin.heading);
+  check('A iskeleye çevirir', h1 > h0 + 0.3, `${h0.toFixed(2)} → ${h1.toFixed(2)}`);
+  await waitSim(page, 0.5);
+  const cam = await ev(page, () => ({ yaw: window.game.cam.yaw, ship: window.game.player.kin.heading }));
+  check('kamera geminin yönünü izler', Math.abs(Math.atan2(Math.sin(cam.yaw - cam.ship), Math.cos(cam.yaw - cam.ship))) < 0.6);
+  check('öğretici ilerledi', await ev(page, () => document.querySelector('.tutorial-title')?.textContent !== 'Yelkeni aç'));
+  check('konsol temiz', problems.length === 0, problems.join(' | '));
+  await page.close();
+});
+
+scenario('öğretici: atla ve kalıcılık', async ({ browser }) => {
+  const { page, problems } = await newPage(browser);
+  await openFresh(page);
+  await startNewGame(page, { skipTutorial: false });
+  check('panel görünür', await ev(page, () => !document.querySelector('.tutorial').hidden));
+  await clickText(page, '.tutorial-skip', 'atla');
+  check('atlayınca gizlenir', await ev(page, () => document.querySelector('.tutorial').hidden));
+  check('tamamlandı bilgisi saklandı', await ev(page, () => localStorage.getItem('karaBayrak.tutorial') === 'done'));
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => !!window.game && document.querySelector('.menu-panel .btn'));
+  await clickText(page, '.menu-panel .btn', 'Yeni Oyun');
+  await sleep(150);
+  // Kayıt var → onay ekranı
+  await clickText(page, '.menu-panel .btn', 'Evet');
+  await page.waitForFunction(() => window.game.mode === 'playing');
+  await sleep(300);
+  check('ikinci yeni oyunda öğretici çıkmaz', await ev(page, () => document.querySelector('.tutorial').hidden));
+  check('konsol temiz', problems.length === 0, problems.join(' | '));
+  await page.close();
+});
+
+scenario('liman: al, sat, geliştir, onar', async ({ browser }) => {
+  const { page, problems } = await newPage(browser);
+  await openFresh(page);
+  await startNewGame(page);
+  await ev(page, () => {
+    const g = window.game;
+    const isl = g.islands.find((i) => i.id === 'kizilLiman');
+    g.ps.gold = 5000;
+    g.ps.hp = 40;
+    g.player.hp = 40;
+    g.portLock = null;
+    g.player.teleport(isl.x + 18, isl.z + isl.radius + 40, 0);
+  });
+  await page.waitForFunction(() => window.game.mode === 'port', { timeout: 10000 });
+  check('limana yavaş yanaşınca menü kendiliğinden açılır', true);
+  const t1 = await ev(page, () => window.game.timeSec);
+  await sleep(500);
+  check('menü açıkken zaman akmaz', (await ev(page, () => window.game.timeSec)) === t1);
+  const tabs = await ev(page, () => [...document.querySelectorAll('.tab')].map((t) => t.textContent).join(','));
+  check('sekmeler: Pazar, Tersane, Onarım (Meyhane henüz yok)', tabs === 'Pazar,Tersane,Onarım', tabs);
+  check('oyuncu metninde "Faz"/"ilerideki sürüm" yok', await ev(page, () => !/Faz \d|ilerideki sürüm/.test(document.querySelector('.port-panel').textContent)));
+
+  await clickText(page, '.port-body .btn', 'Al 5');
+  const bought = await ev(page, () => ({ units: Object.values(window.game.ps.cargo).reduce((a, b) => a + b, 0), gold: window.game.ps.gold }));
+  check('satın alma ambarı doldurur, altını düşürür', bought.units === 5 && bought.gold < 5000, JSON.stringify(bought));
+  await clickText(page, '.port-body .btn', 'Hepsini Sat');
+  const sold = await ev(page, () => ({ units: Object.values(window.game.ps.cargo).reduce((a, b) => a + b, 0), gold: window.game.ps.gold }));
+  check('satış ambarı boşaltır; aynı adada al-sat kâr bırakmaz', sold.units === 0 && sold.gold > bought.gold && sold.gold < 5000, JSON.stringify(sold));
+
+  await clickText(page, '.tab', 'Tersane');
+  const g0 = await ev(page, () => window.game.ps.gold);
+  await ev(page, () => document.querySelector('.port-body .btn:not(:disabled)').click());
+  const up = await ev(page, () => ({ levels: Object.values(window.game.ps.upgrades).reduce((a, b) => a + b, 0), gold: window.game.ps.gold }));
+  check('geliştirme seviye ekler ve ücret keser', up.levels === 1 && up.gold < g0, JSON.stringify(up));
+
+  await clickText(page, '.tab', 'Onarım');
+  const before = await ev(page, () => window.game.ps.hp);
+  await ev(page, () => document.querySelector('.repair .btn').click());
+  const after = await ev(page, () => ({ hp: window.game.ps.hp, max: window.game.player.maxHp }));
+  check('onarım canı doldurur', after.hp > before && after.hp === after.max, `${before} → ${after.hp}/${after.max}`);
+
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.game.mode === 'playing');
+  check('ESC limandan çıkarır', true);
+  check('konsol temiz', problems.length === 0, problems.join(' | '));
+  await page.close();
+});
+
+scenario('ölüm: ceza ve yeniden doğma', async ({ browser }) => {
+  const { page, problems } = await newPage(browser);
+  await openFresh(page);
+  await startNewGame(page);
+  await ev(page, () => {
+    const g = window.game;
+    g.ps.gold = 1000;
+    g.ps.cargo.rum = 5;
+    g.ps.lastPort = 'kizilLiman';
+    g.player.teleport(900, 900, 1);
+    g.player.hp = 0;
+    g.die();
+  });
+  check('batarken mod "dead"', (await ev(page, () => window.game.mode)) === 'dead');
+  const saved = await ev(page, () => JSON.parse(localStorage.getItem('karaBayrak.save')));
+  check('ceza kayda hemen işlenir (sayfa yenileyerek kaçılamaz)', saved.player.gold === 700 && saved.player.cargo.rum === 0, `altın ${saved.player.gold}`);
+  await page.waitForFunction(() => window.game.mode === 'playing', { timeout: 40000 });
+  const re = await ev(page, () => {
+    const g = window.game;
+    const isl = g.islands.find((i) => i.id === 'kizilLiman');
+    return { gold: g.ps.gold, rum: g.ps.cargo.rum, hp: g.player.hp, max: g.player.maxHp, d: Math.hypot(g.player.kin.x - isl.x, g.player.kin.z - isl.z), r: isl.radius, deaths: g.ps.stats.deaths };
+  });
+  check('altının %30u gitti, yük sıfır', re.gold === 700 && re.rum === 0, `altın ${re.gold}`);
+  check('yarı canla yeniden doğdu', re.hp === Math.ceil(re.max / 2), `${re.hp}/${re.max}`);
+  check('son limanda doğdu', re.d < re.r + 120, `uzaklık ${re.d.toFixed(0)}`);
+  check('ölüm sayacı arttı', re.deaths === 1);
+  check('konsol temiz', problems.length === 0, problems.join(' | '));
+  await page.close();
+});
+
+scenario('kayıt ve yükleme', async ({ browser }) => {
+  const { page, problems } = await newPage(browser);
+  await openFresh(page);
+  await startNewGame(page);
+  await ev(page, () => {
+    const g = window.game;
+    g.ps.gold = 4321;
+    g.ps.upgrades.sails = 2;
+    g.ps.cargo.silk = 3;
+    g.player.teleport(700, 600, 1.2);
+    g.save();
+  });
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => !!window.game && document.querySelector('.menu-panel .btn'));
+  check('kayıt varken Devam Et açık', await ev(page, () => ![...document.querySelectorAll('.menu-panel .btn')].find((b) => b.textContent === 'Devam Et').disabled));
+  await clickText(page, '.menu-panel .btn', 'Devam Et');
+  await page.waitForFunction(() => window.game.mode === 'playing');
+  const ld = await ev(page, () => {
+    const g = window.game;
+    return { gold: g.ps.gold, sails: g.ps.upgrades.sails, silk: g.ps.cargo.silk, x: Math.round(g.player.kin.x), z: Math.round(g.player.kin.z), speed: g.player.maxSpeed ?? g.player.handling.maxSpeed };
+  });
+  check('altın, geliştirme, yük ve konum geri yüklendi', ld.gold === 4321 && ld.sails === 2 && ld.silk === 3 && ld.x === 700 && ld.z === 600, JSON.stringify(ld));
+  check('geliştirme gemiye yansıdı (hız > taban)', ld.speed > 42, `hız ${ld.speed.toFixed(1)}`);
+  // Bozuk kayıt oyunu çökertmez. Önce menüye dön (yenilerken oyun kendini kaydeder), sonra kaydı boz.
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => !!window.game && document.querySelector('.menu-panel .btn'));
+  await ev(page, () => localStorage.setItem('karaBayrak.save', '{bozuk'));
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => !!window.game && document.querySelector('.menu-panel .btn'));
+  check('bozuk kayıtta Devam Et kapalı, oyun açılır', await ev(page, () => [...document.querySelectorAll('.menu-panel .btn')].find((b) => b.textContent === 'Devam Et').disabled));
+  check('konsol temiz', problems.length === 0, problems.join(' | '));
+  await page.close();
+});
+
+scenario('sekme değişince duraklama (devamı oyuncu başlatır)', async ({ browser }) => {
+  const { page, problems } = await newPage(browser);
+  await openFresh(page);
+  await startNewGame(page);
+  await page.keyboard.press('KeyW');
+  await sleep(100);
+  await page.keyboard.press('KeyW');
+  await waitSim(page, 1);
+
+  const setHidden = (hidden) =>
+    ev(page, (hidden) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+
+  await setHidden(true);
+  await sleep(150);
+  check('sekme gizlenince oyun duraklar', (await ev(page, () => window.game.mode)) === 'paused');
+  check('duraklama menüsü ve nedeni görünür', await ev(page, () => !document.querySelector('.menu').hidden && document.querySelector('.menu-panel').textContent.includes('arka plana')));
+  await setHidden(false);
+  await sleep(150);
+  check('sekmeye dönünce KENDİLİĞİNDEN devam etmez', (await ev(page, () => window.game.mode)) === 'paused');
+  const t0 = await ev(page, () => window.game.timeSec);
+  await sleep(600);
+  check('duraklamada zaman akmaz', (await ev(page, () => window.game.timeSec)) === t0);
+  await clickText(page, '.menu-panel .btn', 'Devam');
+  await page.waitForFunction(() => window.game.mode === 'playing');
+  await waitSim(page, 0.5);
+  check('Devam\'a basınca oyun akar', (await ev(page, () => window.game.timeSec)) > t0);
+
+  // Pencere odağı kaybı da aynı davranır
+  await ev(page, () => window.dispatchEvent(new Event('blur')));
+  await sleep(150);
+  check('odak kaybında duraklar', (await ev(page, () => window.game.mode)) === 'paused');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.game.mode === 'playing');
+  check('ESC ile devam edilir', true);
+
+  // Liman menüsündeyken (zaten durmuş) duraklama modunu bozmaz
+  await ev(page, () => {
+    const g = window.game;
+    const isl = g.islands.find((i) => i.id === 'kizilLiman');
+    g.portLock = null;
+    g.player.teleport(isl.x + 18, isl.z + isl.radius + 40, 0);
+  });
+  await page.waitForFunction(() => window.game.mode === 'port');
+  await ev(page, () => window.dispatchEvent(new Event('blur')));
+  await sleep(150);
+  check('liman menüsü blur ile bozulmaz', (await ev(page, () => window.game.mode)) === 'port');
+  check('konsol temiz', problems.length === 0, problems.join(' | '));
+  await page.close();
+});
+
+scenario('kalite ayarları: çözünürlük ve gölge', async ({ browser }) => {
+  const { page, problems } = await newPage(browser);
+  await page.setViewport({ width: 1920, height: 1080, deviceScaleFactor: 2 });
+  await openFresh(page);
+  const state = () => ev(page, () => ({ ratio: window.game.renderer.getPixelRatio(), shadow: window.game.sun.sun.castShadow, saved: JSON.parse(localStorage.getItem('karaBayrak.settings') ?? '{}').quality }));
+  const openSettings = () => clickText(page, '.menu-panel .btn', 'Ayarlar');
+  const s0 = await state();
+  check('otomatik: 1920x1080 @2 ekranda piksel oranı bütçeye iner (~1,12)', Math.abs(s0.ratio - 1.12) < 0.02 && s0.shadow === true, `oran ${s0.ratio.toFixed(2)}`);
+  await openSettings();
+  check('ses kaydırıcısı devre dışı (ses yok)', await ev(page, () => document.querySelector('.setting.disabled input')?.disabled === true));
+  await clickText(page, '.choice-group .btn', '%50');
+  const s1 = await state();
+  check('%50: piksel oranı 1,0', Math.abs(s1.ratio - 1) < 0.01, `oran ${s1.ratio.toFixed(2)}`);
+  await clickText(page, '.choice-group .btn', 'Kapalı');
+  const s2 = await state();
+  check('gölge kapatılınca ışık gölge üretmez', s2.shadow === false);
+  check('ayar saklandı', s2.saved?.resolution === 50 && s2.saved?.shadows === false, JSON.stringify(s2.saved));
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => !!window.game && document.querySelector('.menu-panel .btn'));
+  const s3 = await state();
+  check('yenileyince ayar korunur', Math.abs(s3.ratio - 1) < 0.01 && s3.shadow === false);
+  await openSettings();
+  await clickText(page, '.choice-group .btn', 'Otomatik');
+  await clickText(page, '.choice-group .btn', 'Açık');
+  const s4 = await state();
+  check('otomatiğe ve gölge açığa dönülebilir', Math.abs(s4.ratio - 1.12) < 0.02 && s4.shadow === true);
+  check('konsol temiz', problems.length === 0, problems.join(' | '));
+  await page.close();
+});
+
+scenario('savaş: ateş, teslim, borda, batırma', async ({ browser }) => {
+  const { page, problems } = await newPage(browser);
+  await openFresh(page);
+  await startNewGame(page);
+  await ev(page, () => {
+    const g = window.game;
+    g.player.teleport(0, 1500, 0);
+    g.debugSpawn('merchantSloop');
+    const e = g.enemies.at(-1);
+    e.handling.maxSpeed = 0;
+    e.def = { ...e.def, behavior: 'retaliate' };
+    window.__m = e;
+    window.__place = () => {
+      const k = g.player.kin;
+      e.kin.x = k.x + Math.cos(k.heading) * 80;
+      e.kin.z = k.z - Math.sin(k.heading) * 80;
+      e.kin.heading = k.heading;
+      e.kin.speed = 0;
+      g.player.reload.port = 0;
+    };
+    window.__place();
+  });
+  const hp0 = await ev(page, () => window.__m.hp);
+  await page.keyboard.down('KeyQ');
+  await waitSim(page, 0.3);
+  await page.keyboard.up('KeyQ');
+  await waitSim(page, 1.8);
+  const hp1 = await ev(page, () => window.__m.hp);
+  check('iskele salvosu soldaki hedefe isabet eder', hp1 < hp0, `${hp0} → ${hp1}`);
+  check('dolma süresi işliyor', await ev(page, () => window.game.player.reload.port > 0.5 && window.game.player.reload.starboard === 0));
+  await ev(page, () => { window.__m.hp = 11; });
+  await waitSim(page, 0.4);
+  check('canı %20 altına inen gemi teslim olur', (await ev(page, () => window.__m.ai)) === 'surrendered');
+  const loot = await ev(page, () => JSON.parse(JSON.stringify(window.__m.loot)));
+  const gold0 = await ev(page, () => window.game.ps.gold);
+  await ev(page, () => {
+    const k = window.game.player.kin;
+    window.__m.kin.x = k.x + Math.cos(k.heading) * 30;
+    window.__m.kin.z = k.z - Math.sin(k.heading) * 30;
+  });
+  await waitSim(page, 0.3);
+  check('borda ipucu görünür', await ev(page, () => document.querySelector('.hint').textContent.startsWith('F:')));
+  await page.keyboard.press('KeyF');
+  await waitSim(page, 0.3);
+  check('F: ganimetin altını alındı', (await ev(page, () => window.game.ps.gold)) === gold0 + loot.gold, `+${loot.gold}`);
+  // Batırma
+  await ev(page, () => {
+    const g = window.game;
+    g.debugSpawn('merchantSloop');
+    const e = g.enemies.at(-1);
+    e.handling.maxSpeed = 0;
+    e.def = { ...e.def, behavior: 'retaliate' };
+    e.hp = 5; // tek isabet yeter: salvonun gülleleri rastgele sapar, test bu rastgeleliğe bağlı kalmasın
+    e.loot = { gold: 100, goods: {} };
+    window.__m = e;
+    const k = g.player.kin;
+    e.kin.x = k.x + Math.cos(k.heading) * 80;
+    e.kin.z = k.z - Math.sin(k.heading) * 80;
+    e.kin.heading = k.heading;
+    e.kin.speed = 0;
+    e.rudder = 0;
+    g.player.reload.port = 0;
+  });
+  await page.keyboard.down('KeyQ');
+  await waitSim(page, 0.3);
+  await page.keyboard.up('KeyQ');
+  await waitSim(page, 1.8);
+  const sunk = await ev(page, () => ({ ai: window.__m.ai, gold: window.game.crates.reduce((a, c) => a + c.loot.gold, 0) }));
+  check('batırınca ganimetin yarısı sandığa kalır', sunk.ai === 'sinking' && sunk.gold === 50, JSON.stringify(sunk));
+  check('konsol temiz', problems.length === 0, problems.join(' | '));
+  await page.close();
+});
+
+// ------------------------------------------------------------------ çalıştırıcı
+
+const server = await startServer();
+let browser;
+try {
+  browser = await launchBrowser();
+  for (const s of scenarios) {
+    if (only && !s.name.includes(only)) continue;
+    console.log(`\n● ${s.name}`);
+    try {
+      await s.fn({ browser });
+    } catch (err) {
+      check(`${s.name}: beklenmedik hata`, false, String(err?.message ?? err).split('\n')[0]);
+    }
+  }
+} finally {
+  await browser?.close();
+  server.stop();
+}
+
+const failed = results.filter((r) => !r.ok);
+console.log(`\n${results.length - failed.length}/${results.length} kontrol geçti`);
+if (failed.length) {
+  console.log('Başarısız:\n' + failed.map((f) => `  - ${f.name}`).join('\n'));
+  process.exit(1);
+}

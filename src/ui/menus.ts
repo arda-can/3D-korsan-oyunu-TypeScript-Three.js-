@@ -1,14 +1,17 @@
+import { DEFAULT_QUALITY, RESOLUTION_CHOICES, parseQuality, type QualitySettings, type ResolutionSetting } from '../render/quality';
 import { button, el } from './dom';
 
 export interface Settings {
-  /** Ses seviyesi (0-1). Ses Faz 3'te eklenecek; ayar yeri hazır. */
+  /** Ses seviyesi (0-1). Ses sistemi henüz yok; ayar yeri hazır. */
   volume: number;
   /** Fare tekerleği yakınlaştırma hassasiyeti. */
   cameraSensitivity: number;
+  /** Grafik kalitesi: çözünürlük ve gölge. */
+  quality: QualitySettings;
 }
 
 const SETTINGS_KEY = 'karaBayrak.settings';
-export const DEFAULT_SETTINGS: Settings = { volume: 0.7, cameraSensitivity: 1 };
+export const DEFAULT_SETTINGS: Settings = { volume: 0.7, cameraSensitivity: 1, quality: { ...DEFAULT_QUALITY } };
 
 export function loadSettings(): Settings {
   try {
@@ -17,9 +20,10 @@ export function loadSettings(): Settings {
       volume: typeof raw.volume === 'number' ? Math.min(1, Math.max(0, raw.volume)) : DEFAULT_SETTINGS.volume,
       cameraSensitivity:
         typeof raw.cameraSensitivity === 'number' ? Math.min(3, Math.max(0.2, raw.cameraSensitivity)) : DEFAULT_SETTINGS.cameraSensitivity,
+      quality: parseQuality(raw.quality),
     };
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, quality: { ...DEFAULT_QUALITY } };
   }
 }
 
@@ -33,6 +37,11 @@ export function saveSettings(s: Settings): void {
 
 export interface MenuApi {
   settings: Settings;
+  /** Hata ayıklama açık mı (F1 ipucunu göstermek için). */
+  debug: boolean;
+  restartTutorial(): void;
+  /** Kalite ayarı değişti: çizimi hemen güncelle. */
+  qualityChanged(): void;
   hasSave(): boolean;
   newGame(): void;
   continueGame(): void;
@@ -49,6 +58,7 @@ export class Menus {
   private readonly panel: HTMLElement;
   private screen: Screen = 'main';
   private back: Screen = 'main';
+  private pauseNote = '';
 
   constructor(
     parent: HTMLElement,
@@ -67,7 +77,9 @@ export class Menus {
     this.show('main');
   }
 
-  showPause(): void {
+  /** `note`: duraklatma nedeni (örn. sekme arka plana alındı); oyuncu "Devam"a basana kadar oyun akmaz. */
+  showPause(note?: string): void {
+    this.pauseNote = note ?? '';
     this.show('pause');
   }
 
@@ -106,10 +118,11 @@ export class Menus {
       cont.disabled = !this.api.hasSave();
       button('Yeni Oyun', () => (this.api.hasSave() ? this.show('confirmNew') : this.api.newGame()), 'btn big primary', p);
       button('Ayarlar', () => this.show('settings'), 'btn big', p);
-      el('div', 'controls', 'W/S yelken · A/D dümen · Q/E borda ateşi · F borda / liman · M harita · ESC duraklat · F1 hata ayıklama', p);
+      el('div', 'controls', `W/S yelken · A/D dümen · Q/E borda ateşi · F borda / liman · M harita · ESC duraklat${this.api.debug ? ' · F1 hata ayıklama' : ''}`, p);
     } else if (screen === 'pause') {
       this.back = 'pause';
       el('h1', 'title small', 'Duraklatıldı', p);
+      if (this.pauseNote) el('div', 'subtitle', this.pauseNote, p);
       button('Devam', () => this.api.resume(), 'btn big primary', p);
       button('Kaydet', () => this.api.saveNow(), 'btn big', p);
       button('Ayarlar', () => this.show('settings'), 'btn big', p);
@@ -123,10 +136,12 @@ export class Menus {
     } else {
       const s = this.api.settings;
       el('h1', 'title small', 'Ayarlar', p);
-      const slider = (label: string, min: number, max: number, step: number, value: number, set: (v: number) => void, show: (v: number) => string) => {
+      const slider = (label: string, min: number, max: number, step: number, value: number, set: (v: number) => void, show: (v: number) => string, disabled = false) => {
         const row = el('label', 'setting', undefined, p);
         el('span', undefined, label, row);
         const input = el('input', undefined, undefined, row);
+        input.disabled = disabled;
+        if (disabled) row.classList.add('disabled');
         input.type = 'range';
         input.min = String(min);
         input.max = String(max);
@@ -140,9 +155,29 @@ export class Menus {
           saveSettings(s);
         });
       };
-      slider('Ses seviyesi', 0, 1, 0.05, s.volume, (v) => (s.volume = v), (v) => `%${Math.round(v * 100)}`);
-      el('div', 'dim center', 'Ses ve müzik ilerideki bir sürümde eklenecek.', p);
-      slider('Kamera hassasiyeti', 0.2, 3, 0.1, s.cameraSensitivity, (v) => (s.cameraSensitivity = v), (v) => `x${v.toFixed(1)}`);
+      // Ses sistemi henüz yok: kaydırıcı çalışıyormuş gibi görünmesin diye devre dışı.
+      slider('Ses seviyesi', 0, 1, 0.05, s.volume, (v) => (s.volume = v), (v) => `%${Math.round(v * 100)}`, true);
+      el('div', 'dim center', 'Oyunda henüz ses yok.', p);
+      slider('Yakınlaştırma hassasiyeti', 0.2, 3, 0.1, s.cameraSensitivity, (v) => (s.cameraSensitivity = v), (v) => `x${v.toFixed(1)}`);
+      // Grafik: çözünürlük (otomatik = piksel bütçesi) ve gölge. Anında uygulanır.
+      const choice = <T extends string | number | boolean>(label: string, hint: string, options: readonly [T, string][], current: T, pick: (v: T) => void) => {
+        const row = el('div', 'setting choice', undefined, p);
+        el('span', undefined, label, row);
+        const group = el('div', 'choice-group', undefined, row);
+        for (const [value, text] of options) {
+          const b = button(text, () => {
+            pick(value);
+            saveSettings(s);
+            this.api.qualityChanged();
+            this.show('settings');
+          }, `btn small${value === current ? ' picked' : ''}`, group);
+          b.title = hint;
+        }
+      };
+      const resLabel = (r: ResolutionSetting): [ResolutionSetting, string] => [r, r === 'auto' ? 'Otomatik' : `%${r}`];
+      choice('Çözünürlük', 'Otomatik: ekran çok yüksek çözünürlüklüyse çizim sayısını sınırlar', RESOLUTION_CHOICES.map(resLabel), s.quality.resolution, (v) => (s.quality.resolution = v));
+      choice('Gölgeler', 'Kapatmak yavaş ekran kartlarında akıcılığı belirgin artırır', [[true, 'Açık'], [false, 'Kapalı']], s.quality.shadows, (v) => (s.quality.shadows = v));
+      button('Öğreticiyi yeniden göster', () => this.api.restartTutorial(), 'btn', p);
       button('Geri', () => this.show(this.back), 'btn big', p);
     }
   }

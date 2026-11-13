@@ -51,23 +51,23 @@ describe('veri tabloları (tasarım belgesiyle uyum)', () => {
     expect(UPGRADES.gunCrew.basePrice).toBe(300);
   });
 
-  it('16 ada tanımlı; sahnede 13 ada var, Faz 2-3 adaları (kale, kaçakçı, resif) henüz yok', () => {
-    expect(ISLANDS).toHaveLength(16);
-    expect(new Set(ISLANDS.map((i) => i.id)).size).toBe(16);
-    expect(new Set(ISLANDS.map((i) => i.name)).size).toBe(16);
+  it('20 ada tanımlı; sahnede 17 ada var, Faz 2-3 adaları (kale, kaçakçı, resif) henüz yok', () => {
+    expect(ISLANDS).toHaveLength(20);
+    expect(new Set(ISLANDS.map((i) => i.id)).size).toBe(20);
+    expect(new Set(ISLANDS.map((i) => i.name)).size).toBe(20);
     const active = activeIslands(1).map((i) => i.id);
-    expect(active).toHaveLength(13);
+    expect(active).toHaveLength(17);
     expect(active).toEqual(expect.arrayContaining(['kizilLiman', 'martiAdasi', 'yesilAtol', 'firtinaBurnu', 'altinKumsal']));
     expect(active).not.toContain('kraliyetKalesi');
     expect(active).not.toContain('kacakciKoyu');
     expect(active).not.toContain('kemikResifi');
-    expect(activeIslands(3)).toHaveLength(16);
+    expect(activeIslands(3)).toHaveLength(20);
     expect(ISLAND_BY_ID.kemikResifi.hidden).toBe(true);
   });
 
-  it('harita 6000x6000 ve haritanın ortasında başlangıç adası var', () => {
-    expect(CONFIG.world.size).toBe(6000);
-    expect(HALF_WORLD).toBe(3000);
+  it('harita 8000x8000 ve haritanın ortasında başlangıç adası var', () => {
+    expect(CONFIG.world.size).toBe(8000);
+    expect(HALF_WORLD).toBe(4000);
     expect(ISLAND_BY_ID.kizilLiman).toMatchObject({ x: 0, z: 0 });
   });
 
@@ -95,7 +95,7 @@ describe('veri tabloları (tasarım belgesiyle uyum)', () => {
     }
   });
 
-  it('adalar arası yelken süresi: en yakın ~30 sn, en uzak ~2-2,5 dk (şalupa ortalama hızıyla)', () => {
+  it('adalar arası yelken süresi: en yakın ~30 sn, dış rotalar en fazla ~3,5 dk (şalupa ortalama hızıyla)', () => {
     const act = activeIslands(1);
     let min = Infinity;
     let max = 0;
@@ -110,7 +110,7 @@ describe('veri tabloları (tasarım belgesiyle uyum)', () => {
     expect(min / avgSpeed).toBeGreaterThan(22);
     expect(min / avgSpeed).toBeLessThan(50);
     expect(max / avgSpeed).toBeGreaterThan(110);
-    expect(max / avgSpeed).toBeLessThan(190);
+    expect(max / avgSpeed).toBeLessThan(220);
   });
 
   it('başlangıç limanından en yakın ada 40 sn civarı uzaklıkta', () => {

@@ -4,14 +4,17 @@ import { Game } from './game';
 const container = document.getElementById('game')!;
 const ui = document.getElementById('ui')!;
 
+// F1 paneli, window.game ve ?autostart yalnızca geliştirmede veya ?debug ile açılır.
+const params = new URLSearchParams(location.search);
+const debug = import.meta.env.DEV || params.has('debug');
+
 try {
-  const game = new Game(container, ui);
+  const game = new Game(container, ui, { debug });
   game.start();
 
-  if (import.meta.env.DEV) {
-    // Geliştirme kolaylığı: konsoldan erişim ve ?autostart ile menüyü atlama
+  if (debug) {
     (window as unknown as { game: Game }).game = game;
-    if (new URLSearchParams(location.search).has('autostart')) game.newGame();
+    if (params.has('autostart')) game.newGame();
   }
 } catch (err) {
   console.error(err);

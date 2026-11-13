@@ -53,7 +53,7 @@ export interface IslandDef {
 
 const BASIC = { shipyard: false, market: true, tavern: false, repair: true } as const;
 
-// Harita 6000x6000, merkez (0,0). Kuzey = -Z. Adalar arası en yakın mesafe ~1000, en uzak ~5000 birim.
+// Harita 8000x8000, merkez (0,0). Kuzey = -Z. Eski rotalar merkezde, yeni adalar dış sularda.
 export const ISLANDS: IslandDef[] = [
   {
     id: 'kizilLiman',
@@ -313,6 +313,71 @@ export const ISLANDS: IslandDef[] = [
     maxUpgradeLevel: 0,
     repairCostPerHp: 2,
     prices: { rum: 35, sugar: 26, spice: 64, silk: 84, powder: 33 },
+  },
+  // Dış sular: eski limanların ve kayıtlı oyuncu konumlarının yerini değiştirmez.
+  {
+    id: 'kuzeyFeneri',
+    name: 'Kuzey Feneri',
+    x: -1400,
+    z: -3300,
+    radius: 105,
+    phase: 1,
+    hidden: false,
+    safeHarbor: false,
+    style: 'lighthouse',
+    description: 'Kuzey ticaret yolunu aydınlatan uzak fener. Barut ucuz.',
+    services: { ...BASIC },
+    maxUpgradeLevel: 0,
+    repairCostPerHp: 2,
+    prices: { rum: 35, sugar: 25, spice: 72, silk: 105, powder: 31 },
+  },
+  {
+    id: 'inciLagunu',
+    name: 'İnci Lagünü',
+    x: 3250,
+    z: -1850,
+    radius: 120,
+    phase: 1,
+    hidden: false,
+    safeHarbor: false,
+    style: 'lagoon',
+    description: 'Doğu sularında sakin bir lagün. İpek ucuz, şeker değerli.',
+    services: { shipyard: false, market: true, tavern: false, repair: true },
+    maxUpgradeLevel: 0,
+    repairCostPerHp: 1,
+    prices: { rum: 32, sugar: 30, spice: 65, silk: 72, powder: 49 },
+  },
+  {
+    id: 'romIskelesi',
+    name: 'Rom İskelesi',
+    x: -3350,
+    z: 650,
+    radius: 115,
+    phase: 1,
+    hidden: false,
+    safeHarbor: false,
+    style: 'village',
+    description: 'Batıdaki rom tüccarlarının uğrak yeri.',
+    services: { shipyard: false, market: true, tavern: true, repair: true },
+    maxUpgradeLevel: 0,
+    repairCostPerHp: 2,
+    prices: { rum: 20, sugar: 18, spice: 76, silk: 110, powder: 47 },
+  },
+  {
+    id: 'kizilKayaliklar',
+    name: 'Kızıl Kayalıklar',
+    x: 550,
+    z: 3350,
+    radius: 125,
+    phase: 1,
+    hidden: false,
+    safeHarbor: false,
+    style: 'mesa',
+    description: 'Güney rotasının kızıl tepeleri. Baharat ucuz.',
+    services: { ...BASIC },
+    maxUpgradeLevel: 0,
+    repairCostPerHp: 2,
+    prices: { rum: 37, sugar: 26, spice: 46, silk: 98, powder: 38 },
   },
 ];
 

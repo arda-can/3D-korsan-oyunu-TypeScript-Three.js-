@@ -19,6 +19,9 @@ export interface PortApi {
   notify(text: string, kind?: NoteKind): void;
 }
 
+/** Meyhane içeriği hazır olunca true yapılır. */
+const TAVERN_READY = false;
+
 type Tab = 'market' | 'shipyard' | 'tavern' | 'repair';
 const TAB_NAMES: Record<Tab, string> = { market: 'Pazar', shipyard: 'Tersane', tavern: 'Meyhane', repair: 'Onarım' };
 
@@ -76,7 +79,8 @@ export class PortMenu {
     const tabs: Tab[] = [];
     if (s.market) tabs.push('market');
     if (s.shipyard) tabs.push('shipyard');
-    if (s.tavern) tabs.push('tavern');
+    // Meyhane (mürettebat, söylentiler) henüz yok: boş bir sekme göstermiyoruz.
+    if (s.tavern && TAVERN_READY) tabs.push('tavern');
     if (s.repair) tabs.push('repair');
     return tabs;
   }
@@ -182,11 +186,10 @@ export class PortMenu {
         el('span', 'dim', "Seviye 4-5 yalnızca Fırtına Burnu'nda", td);
       }
     }
-    el('div', 'dim note-line', 'Yeni gemi satın alma Faz 2\'de eklenecek.', this.body);
   }
 
   private renderTavern(): void {
-    el('div', 'tavern', 'Meyhane şimdilik sessiz. Mürettebat kiralama ve söylentiler ilerideki sürümlerde gelecek.', this.body);
+    el('div', 'tavern', 'Meyhane bugün kapalı.', this.body);
   }
 
   private renderRepair(isl: IslandDef, p: PlayerState): void {

@@ -3,7 +3,7 @@ import type { IslandDef } from '../data/islands';
 import { clamp, dist, lerp } from '../logic/mathx';
 import { randRange, type Rng } from '../logic/rng';
 
-/** Hedef düşman sayısı: 6'dan başlar, oyuncu yağmaladıkça 10'a çıkar. */
+/** Büyüyen dünyadaki hedef gemi sayısı; oyuncu ilerledikçe üst sınıra çıkar. */
 export function desiredEnemyCount(plundered: number): number {
   const s = CONFIG.spawn;
   return clamp(s.minEnemies + Math.floor(plundered / s.plunderPerExtraEnemy), s.minEnemies, s.maxEnemies);
@@ -25,6 +25,11 @@ export interface SpawnPoint {
   heading: number;
 }
 
+export interface SpawnOptions {
+  maxPlayerDist?: number;
+  occupied?: readonly { x: number; z: number }[];
+}
+
 /**
  * Ticaret rotası (iki ada arası) üzerinde, oyuncudan uzak ve adalardan açık bir
  * doğma noktası seçer. Uygun nokta bulunamazsa null.
@@ -36,6 +41,7 @@ export function pickSpawnPoint(
   pz: number,
   minPlayerDist: number = CONFIG.spawn.minPlayerDist,
   tries = 40,
+  options: SpawnOptions = {},
 ): SpawnPoint | null {
   if (islands.length < 2) return null;
   const limit = HALF_WORLD - CONFIG.world.borderZone;
@@ -43,15 +49,33 @@ export function pickSpawnPoint(
     const a = islands[Math.floor(rng() * islands.length) % islands.length];
     let b = islands[Math.floor(rng() * islands.length) % islands.length];
     if (a === b) b = islands[(islands.indexOf(a) + 1) % islands.length];
-    const t = randRange(rng, 0.2, 0.8);
     const dx = b.x - a.x;
     const dz = b.z - a.z;
     const len = Math.hypot(dx, dz) || 1;
     const off = randRange(rng, -140, 140);
+    let lo = 0.2;
+    let hi = 0.8;
+    if (Number.isFinite(options.maxPlayerDist)) {
+      // Rotanın yerel menzil çemberi içinde kalan kısmını örnekle.
+      // Özellikle dış adalarda bütün dünya üstünde körlemesine arama yapma.
+      const rx = px - (a.x + (-dz / len) * off);
+      const rz = pz - (a.z + (dx / len) * off);
+      const along = (rx * dx + rz * dz) / len;
+      const across = (rx * dz - rz * dx) / len;
+      const radius = options.maxPlayerDist!;
+      if (Math.abs(across) >= radius) continue;
+      const reach = Math.sqrt(radius * radius - across * across);
+      lo = Math.max(lo, (along - reach) / len);
+      hi = Math.min(hi, (along + reach) / len);
+      if (lo >= hi) continue;
+    }
+    const t = randRange(rng, lo, hi);
     const x = lerp(a.x, b.x, t) + (-dz / len) * off;
     const z = lerp(a.z, b.z, t) + (dx / len) * off;
     if (Math.abs(x) > limit || Math.abs(z) > limit) continue;
-    if (dist(px, pz, x, z) < minPlayerDist) continue;
+    const playerDist = dist(px, pz, x, z);
+    if (playerDist < minPlayerDist || playerDist > (options.maxPlayerDist ?? Infinity)) continue;
+    if (options.occupied?.some((p) => dist(p.x, p.z, x, z) < CONFIG.spawn.shipSpacing)) continue;
     if (!isClearOfIslands(islands, x, z, 70)) continue;
     const toward = rng() < 0.5 ? 1 : -1;
     return { x, z, heading: Math.atan2(dx * toward, dz * toward) };

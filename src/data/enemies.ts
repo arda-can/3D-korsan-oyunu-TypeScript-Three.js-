@@ -60,7 +60,7 @@ export const ENEMIES: Record<EnemyTypeId, EnemyDef> = {
     detectRange: 300,
     loseRange: 700,
     loot: {
-      gold: [60, 140],
+      gold: [120, 280],
       goods: [
         { good: 'silk', min: 1, max: 3, chance: 0.8 },
         { good: 'spice', min: 2, max: 4, chance: 0.9 },
@@ -88,7 +88,7 @@ export const ENEMIES: Record<EnemyTypeId, EnemyDef> = {
     detectRange: 330,
     loseRange: 750,
     loot: {
-      gold: [300, 600],
+      gold: [600, 1200],
       goods: [
         { good: 'silk', min: 6, max: 14, chance: 0.9 },
         { good: 'spice', min: 8, max: 16, chance: 0.9 },
@@ -117,7 +117,7 @@ export const ENEMIES: Record<EnemyTypeId, EnemyDef> = {
     detectRange: 400,
     loseRange: 850,
     loot: {
-      gold: [150, 300],
+      gold: [300, 600],
       goods: [
         { good: 'powder', min: 5, max: 10, chance: 1 },
         { good: 'rum', min: 3, max: 6, chance: 0.7 },

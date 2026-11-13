@@ -29,6 +29,7 @@ ${WAVES.map(
   return h;
 }`;
 
+/** Yalnızca okyanus parçasına yakın kıyıları shader'a gönder; dünya büyüse de maliyet sabit kalsın. */
 const MAX_ISLANDS = 16;
 const SIZE = 3300;
 const SEGMENTS = 260;
@@ -36,6 +37,9 @@ const CELL = SIZE / SEGMENTS;
 
 export class Ocean {
   readonly mesh: THREE.Mesh;
+  private readonly islands: readonly IslandDef[];
+  private shoreX = Infinity;
+  private shoreZ = Infinity;
   private readonly uniforms = {
     uTime: { value: 0 },
     uIslands: { value: [] as THREE.Vector3[] },
@@ -44,9 +48,9 @@ export class Ocean {
   };
 
   constructor(islands: readonly IslandDef[]) {
+    this.islands = islands;
     for (let i = 0; i < MAX_ISLANDS; i++) {
-      const isl = islands[i];
-      this.uniforms.uIslands.value.push(isl ? new THREE.Vector3(isl.x, isl.z, isl.radius) : new THREE.Vector3(0, 0, -1e6));
+      this.uniforms.uIslands.value.push(new THREE.Vector3(0, 0, -1e6));
     }
 
     const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEGMENTS, SEGMENTS);
@@ -120,5 +124,16 @@ diffuseColor.rgb = waterCol;`,
   update(time: number, cx: number, cz: number): void {
     this.uniforms.uTime.value = time;
     this.mesh.position.set(Math.round(cx / CELL) * CELL, 0, Math.round(cz / CELL) * CELL);
+    // Kamera takip eden su ızgarasında uzak adalar kıyı rengine katkı yapmaz.
+    if (Math.hypot(cx - this.shoreX, cz - this.shoreZ) < 200) return;
+    this.shoreX = cx;
+    this.shoreZ = cz;
+    const nearby = [...this.islands].sort(
+      (a, b) => Math.hypot(a.x - cx, a.z - cz) - a.radius - (Math.hypot(b.x - cx, b.z - cz) - b.radius),
+    );
+    for (let i = 0; i < MAX_ISLANDS; i++) {
+      const isl = nearby[i];
+      this.uniforms.uIslands.value[i].set(isl?.x ?? 0, isl?.z ?? 0, isl?.radius ?? -1e6);
+    }
   }
 }
