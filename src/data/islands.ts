@@ -114,7 +114,7 @@ export const ISLANDS: IslandDef[] = [
     safeHarbor: false,
     style: 'cape',
     description: 'Usta tersane: 4. ve 5. seviye geliştirmeler burada.',
-    services: { shipyard: true, market: true, tavern: false, repair: true, shipSales: ['frigate'] },
+    services: { shipyard: true, market: true, tavern: false, repair: true, shipSales: ['frigate', 'galleon', 'manowar', 'flagship'] },
     maxUpgradeLevel: 5,
     repairCostPerHp: 2,
     prices: { rum: 36, sugar: 27, spice: 54, silk: 80, powder: 35 },

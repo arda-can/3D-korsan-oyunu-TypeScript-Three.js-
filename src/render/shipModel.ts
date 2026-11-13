@@ -281,16 +281,16 @@ function buildHull(b: GeoBuilder, d: Dims, look: FactionLook, spec: ShipModelSpe
 
   // Toplar: bordadaki lombozlar ve namlular
   const n = spec.cannonsPerSide;
-  const rows = n > 8 ? 2 : 1;
+  const rows = n > 20 ? 3 : n > 8 ? 2 : 1;
   for (let i = 0; i < n; i++) {
     const tt = n === 1 ? 0 : i / (n - 1) - 0.5;
     const z = tt * d.L * 0.6;
     const t = z / (d.L / 2);
     const wd = halfWidth(d, t);
-    const row = rows === 1 ? 0 : i % 2;
+    const row = i % rows;
     const keel = keelAt(d, t);
     const sheer = sheerAt(d, t);
-    const y = keel + (rows === 1 ? 0.8 : row ? 0.93 : 0.66) * (sheer - keel);
+    const y = keel + (rows === 1 ? 0.8 : rows === 2 ? (row ? 0.93 : 0.66) : [0.6, 0.78, 0.94][row]) * (sheer - keel);
     for (const side of [-1, 1]) {
       b.put(new THREE.BoxGeometry(0.25, 0.8 * d.s, 1.0 * d.s), 0x17191e, [side * (wd + 0.03), y, z]);
       b.put(new THREE.BoxGeometry(1.3 * d.s, 0.46 * d.s, 0.46 * d.s), 0x2b2e35, [side * (wd + 0.5 * d.s), y, z]);

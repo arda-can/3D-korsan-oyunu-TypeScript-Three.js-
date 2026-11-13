@@ -1,5 +1,5 @@
 export type GoodId = 'rum' | 'sugar' | 'spice' | 'silk' | 'powder';
-export type ShipId = 'sloop' | 'brigantine' | 'frigate' | 'galleon';
+export type ShipId = 'sloop' | 'brigantine' | 'frigate' | 'galleon' | 'manowar' | 'flagship';
 export type UpgradeId = 'hull' | 'cannons' | 'sails' | 'rudder' | 'cargo' | 'gunCrew';
 export type IslandId =
   | 'kizilLiman'

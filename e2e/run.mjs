@@ -128,6 +128,50 @@ scenario('liman: al, sat, geliştir, onar', async ({ browser }) => {
   await page.close();
 });
 
+scenario('gemi satın alma: şalupadan Amiral Gemisi\'ne', async ({ browser }) => {
+  const { page, problems } = await newPage(browser);
+  await openFresh(page);
+  await startNewGame(page);
+  await ev(page, () => {
+    const g = window.game;
+    const isl = g.islands.find((i) => i.id === 'firtinaBurnu');
+    g.ps.gold = 400000;
+    g.portLock = null;
+    g.player.teleport(isl.x + 18, isl.z + isl.radius + 40, 0);
+  });
+  await page.waitForFunction(() => window.game.mode === 'port', { timeout: 10000 });
+  const tabs = await ev(page, () => [...document.querySelectorAll('.tab')].map((t) => t.textContent).join(','));
+  check('Fırtına Burnu: Gemiler sekmesi var', tabs.includes('Gemiler'), tabs);
+  await clickText(page, '.tab', 'Gemiler');
+  let prevLen = await ev(page, () => window.game.player.length);
+  const names = ['Fırkateyn', 'Kalyon', 'Hat Gemisi', 'Amiral Gemisi'];
+  for (const name of names) {
+    await ev(page, (name) => {
+      const row = [...document.querySelectorAll('.port-body tbody tr')].find((r) => r.firstChild.textContent === name);
+      row.querySelector('button').click();
+    }, name);
+    const s = await ev(page, () => ({ ship: window.game.ps.shipId, len: window.game.player.length, cannons: window.game.player.cannonsPerSide, hp: window.game.player.hp, max: window.game.player.maxHp }));
+    check(`${name} alındı, gemi büyüdü`, s.len > prevLen && s.hp === s.max, JSON.stringify(s));
+    prevLen = s.len;
+    await clickText(page, '.tab', 'Gemiler');
+  }
+  const f = await ev(page, () => ({ ship: window.game.ps.shipId, cannons: window.game.player.cannonsPerSide, upgrades: Object.values(window.game.ps.upgrades).reduce((a, b) => a + b, 0) }));
+  check('en büyük gemi: Amiral Gemisi, 30 top/borda, geliştirmeler sıfır', f.ship === 'flagship' && f.cannons === 30 && f.upgrades === 0, JSON.stringify(f));
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.game.mode === 'playing');
+  await ev(page, () => { window.game.player.kin.sail = 2; });
+  await sleep(1500);
+  await page.screenshot({ path: 'e2e/out/flagship.png' });
+  await ev(page, () => { window.game.player.reload.port = 0; });
+  await page.keyboard.down('KeyQ');
+  await sleep(250);
+  await page.keyboard.up('KeyQ');
+  await sleep(300);
+  check('Amiral Gemisi borda ateşi: 30 gülle', await ev(page, () => window.game.balls.length >= 30), String(await ev(page, () => window.game.balls.length)));
+  check('konsol temiz', problems.length === 0, problems.join(' | '));
+  await page.close();
+});
+
 scenario('ölüm: ceza ve yeniden doğma', async ({ browser }) => {
   const { page, problems } = await newPage(browser);
   await openFresh(page);

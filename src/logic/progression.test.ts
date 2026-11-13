@@ -32,7 +32,10 @@ describe('veri tabloları (tasarım belgesiyle uyum)', () => {
     expect(SHIPS.sloop).toMatchObject({ hp: 100, cannonsPerSide: 3, cargo: 20, crew: 12 });
     expect(SHIPS.brigantine).toMatchObject({ hp: 220, cannonsPerSide: 6, cargo: 45, crew: 30, price: 2500, soldAt: 'kizilLiman' });
     expect(SHIPS.frigate).toMatchObject({ hp: 450, cannonsPerSide: 11, cargo: 80, crew: 60, price: 9000, soldAt: 'firtinaBurnu' });
-    expect(SHIPS.galleon).toMatchObject({ hp: 800, cannonsPerSide: 16, cargo: 150, crew: 100, price: 25000, soldAt: 'kraliyetKalesi' });
+    expect(SHIPS.galleon).toMatchObject({ hp: 800, cannonsPerSide: 16, cargo: 150, crew: 100, price: 25000, soldAt: 'firtinaBurnu' });
+    expect(SHIPS.manowar.price).toBeGreaterThan(SHIPS.galleon.price);
+    expect(SHIPS.flagship.price).toBeGreaterThan(SHIPS.manowar.price);
+    expect(SHIPS.flagship.cannonsPerSide).toBeGreaterThanOrEqual(30);
     // Büyük gemi daha yavaş ve hantal
     const order = [SHIPS.sloop, SHIPS.brigantine, SHIPS.frigate, SHIPS.galleon];
     for (let i = 1; i < order.length; i++) {

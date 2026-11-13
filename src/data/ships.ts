@@ -78,13 +78,49 @@ export const SHIPS: Record<ShipId, ShipDef> = {
     cargo: 150,
     crew: 100,
     price: 25000,
-    soldAt: 'kraliyetKalesi',
+    soldAt: 'firtinaBurnu',
     length: 46,
     width: 14,
     masts: 3,
   },
+  manowar: {
+    id: 'manowar',
+    name: 'Hat Gemisi',
+    hp: 1400,
+    cannonsPerSide: 22,
+    maxSpeed: 22,
+    turnRateDeg: 16,
+    cargo: 230,
+    crew: 160,
+    price: 60000,
+    soldAt: 'firtinaBurnu',
+    length: 58,
+    width: 17,
+    masts: 3,
+  },
+  flagship: {
+    id: 'flagship',
+    name: 'Amiral Gemisi',
+    hp: 2400,
+    cannonsPerSide: 30,
+    maxSpeed: 20,
+    turnRateDeg: 13,
+    cargo: 320,
+    crew: 240,
+    price: 140000,
+    soldAt: 'firtinaBurnu',
+    length: 70,
+    width: 20,
+    masts: 3,
+  },
 };
 
+/** Gemi sırası: küçükten büyüğe. Yalnızca daha büyük gemiye geçilebilir. */
+export const SHIP_ORDER: readonly ShipId[] = ['sloop', 'brigantine', 'frigate', 'galleon', 'manowar', 'flagship'];
+
+/** Tersane geliştirme ücreti çarpanı: büyük geminin geliştirmesi daha pahalıdır. */
+export const UPGRADE_COST_MULT: Record<ShipId, number> = { sloop: 1, brigantine: 1.5, frigate: 2.5, galleon: 4, manowar: 6, flagship: 9 };
+
 export const STARTING_SHIP: ShipId = 'sloop';
-/** Yeni gemi alınca eski geminin iade oranı (Faz 2). */
+/** Yeni gemi alınca eski geminin fiyatının bu oranı iade edilir; geliştirmeler yeni gemiye taşınmaz. */
 export const SHIP_TRADE_IN_FRAC = 0.5;

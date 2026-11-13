@@ -1,6 +1,6 @@
 import { CONFIG } from '../data/config';
 import type { IslandDef } from '../data/islands';
-import { SHIPS } from '../data/ships';
+import { SHIPS, UPGRADE_COST_MULT } from '../data/ships';
 import type { ShipId, UpgradeId } from '../data/types';
 import { UPGRADES } from '../data/upgrades';
 import { reloadTime } from './combat';
@@ -36,8 +36,8 @@ export function computeStats(shipId: ShipId, upgrades: Record<UpgradeId, number>
 }
 
 /** Mevcut seviyeden bir sonrakine geçiş fiyatı: taban x 1.6^seviye. */
-export function upgradeCost(id: UpgradeId, currentLevel: number): number {
-  return Math.round(UPGRADES[id].basePrice * Math.pow(CONFIG.upgrades.priceGrowth, currentLevel));
+export function upgradeCost(id: UpgradeId, currentLevel: number, shipId: ShipId = 'sloop'): number {
+  return Math.round(UPGRADES[id].basePrice * UPGRADE_COST_MULT[shipId] * Math.pow(CONFIG.upgrades.priceGrowth, currentLevel));
 }
 
 export type UpgradeBlock = 'max' | 'islandLimit' | 'noShipyard' | 'gold';
@@ -45,7 +45,7 @@ export type UpgradeCheck = { ok: true; cost: number } | { ok: false; reason: Upg
 
 export function checkUpgrade(player: PlayerState, id: UpgradeId, island: IslandDef): UpgradeCheck {
   const level = player.upgrades[id] ?? 0;
-  const cost = upgradeCost(id, level);
+  const cost = upgradeCost(id, level, player.shipId);
   if (!island.services.shipyard) return { ok: false, reason: 'noShipyard', cost };
   if (level >= CONFIG.upgrades.maxLevel) return { ok: false, reason: 'max', cost: 0 };
   if (level >= island.maxUpgradeLevel) return { ok: false, reason: 'islandLimit', cost };

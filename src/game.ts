@@ -151,6 +151,11 @@ export class Game {
       changed: () => this.refreshPlayerStats(),
       closed: () => this.closePort(),
       notify: (t, k) => this.notes.push(t, k),
+      shipChanged: () => {
+        const k = this.player.kin;
+        this.createPlayerShip(k.x, k.z, k.heading);
+        this.cam.snapTo(k.x, k.z, k.heading);
+      },
     });
     this.tutorialPanel = new TutorialPanel(ui, () => this.endTutorial());
     this.menus = new Menus(ui, {

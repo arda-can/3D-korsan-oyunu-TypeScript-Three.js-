@@ -2,6 +2,8 @@ import { CONFIG } from '../data/config';
 import { GOODS, GOOD_IDS } from '../data/goods';
 import type { IslandDef } from '../data/islands';
 import { SHIPS } from '../data/ships';
+import type { ShipId } from '../data/types';
+import { buyShip, shipOffers, tradeInValue } from '../logic/shipyard';
 import { UPGRADES, UPGRADE_IDS } from '../data/upgrades';
 import { buyGoods, buyPrice, cargoUsed, sellGoods, sellPrice, type MarketState } from '../logic/economy';
 import type { PlayerState } from '../logic/player';
@@ -17,13 +19,15 @@ export interface PortApi {
   changed(): void;
   closed(): void;
   notify(text: string, kind?: NoteKind): void;
+  /** Oyuncunun gemisi değişti: modeli ve değerleri yeniden kur. */
+  shipChanged(): void;
 }
 
 /** Meyhane içeriği hazır olunca true yapılır. */
 const TAVERN_READY = false;
 
-type Tab = 'market' | 'shipyard' | 'tavern' | 'repair';
-const TAB_NAMES: Record<Tab, string> = { market: 'Pazar', shipyard: 'Tersane', tavern: 'Meyhane', repair: 'Onarım' };
+type Tab = 'market' | 'shipyard' | 'ships' | 'tavern' | 'repair';
+const TAB_NAMES: Record<Tab, string> = { market: 'Pazar', shipyard: 'Tersane', ships: 'Gemiler', tavern: 'Meyhane', repair: 'Onarım' };
 
 /** Liman menüsü: Pazar, Tersane, Meyhane (adaya göre) ve Onarım sekmeleri. */
 export class PortMenu {
@@ -79,6 +83,7 @@ export class PortMenu {
     const tabs: Tab[] = [];
     if (s.market) tabs.push('market');
     if (s.shipyard) tabs.push('shipyard');
+    if (s.shipSales && s.shipSales.length > 0) tabs.push('ships');
     // Meyhane (mürettebat, söylentiler) henüz yok: boş bir sekme göstermiyoruz.
     if (s.tavern && TAVERN_READY) tabs.push('tavern');
     if (s.repair) tabs.push('repair');
@@ -106,6 +111,7 @@ export class PortMenu {
     this.body.replaceChildren();
     if (this.tab === 'market') this.renderMarket(isl, p, stats.cargo);
     else if (this.tab === 'shipyard') this.renderShipyard(isl, p);
+    else if (this.tab === 'ships') this.renderShips(isl, p);
     else if (this.tab === 'tavern') this.renderTavern();
     else this.renderRepair(isl, p);
   }
@@ -186,6 +192,41 @@ export class PortMenu {
         el('span', 'dim', "Seviye 4-5 yalnızca Fırtına Burnu'nda", td);
       }
     }
+  }
+
+  private renderShips(isl: IslandDef, p: PlayerState): void {
+    const cur = SHIPS[p.shipId];
+    el('div', 'ship-line', `Gemin: ${cur.name}  ·  eski gemin için ${fmt(tradeInValue(p.shipId))} altın iade alırsın. Geliştirmeler yeni gemiye taşınmaz.`, this.body);
+    const offers = shipOffers(p, isl);
+    if (offers.length === 0) el('div', 'dim', 'Bu limanda satılık gemi yok.', this.body);
+    const table = el('table', 'grid', undefined, this.body);
+    const hr = el('tr', undefined, undefined, el('thead', undefined, undefined, table));
+    for (const h of ['Gemi', 'Can', 'Top/borda', 'Hız', 'Ambar', 'Mürettebat', '']) el('th', undefined, h, hr);
+    const tb = el('tbody', undefined, undefined, table);
+    const row = (label: string, s: (typeof SHIPS)[ShipId], action: (td: HTMLElement) => void) => {
+      const tr = el('tr', undefined, undefined, tb);
+      el('td', 'good', label, tr);
+      for (const v of [fmt(s.hp), String(s.cannonsPerSide), String(s.maxSpeed), String(s.cargo), String(s.crew)]) el('td', 'num', v, tr);
+      action(el('td', 'actions', undefined, tr));
+    };
+    row(`${cur.name} (şu an)`, cur, (td) => el('span', 'dim', 'Mevcut', td));
+    for (const o of offers) {
+      row(SHIPS[o.id].name, SHIPS[o.id], (td) => {
+        if (o.reason === 'notLarger') {
+          el('span', 'dim', 'Daha küçük', td);
+          return;
+        }
+        const b = button(`Satın al · ${fmt(o.net)} altın`, () => this.act(() => {
+          const r = buyShip(p, o.id, isl);
+          if (r.ok) {
+            this.api.shipChanged();
+            this.api.notify(`${SHIPS[o.id].name} aldın!`, 'good');
+          }
+        }), 'btn small wide', td);
+        b.disabled = !o.ok;
+      });
+    }
+    el('div', 'dim note-line', 'Büyük gemi: daha fazla can, top ve ambar; ama daha yavaş ve hantal. En büyüğü Amiral Gemisi.', this.body);
   }
 
   private renderTavern(): void {
