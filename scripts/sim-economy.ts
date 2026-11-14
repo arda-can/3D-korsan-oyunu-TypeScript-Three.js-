@@ -41,6 +41,8 @@ w('# Ekonomi simülasyonu (otomatik üretilir: `npm run sim`)');
 w();
 w(`Tohum sayısı: ${SEEDS} (her hücre ortanca [p10–p90], dakika). Üst süre: ${MAX_MIN} dk. Fiyat/denge değerleri **değiştirilmedi**; bu rapor mevcut \`src/data\` tablolarını ölçer.`);
 w();
+w('> **DOĞRULANMAMIŞ TAHMİN.** Bu rapordaki süreler (ör. yağmacı için "merkez" Brigantin ≈ 11 dk) simülatörün **varsayımlarına** bağlıdır; insan oynanışıyla ölçülmedi. Bot sonucu (bölüm 5) kesin bir alt ya da üst sınır DEĞİLDİR: insan hızının botla simülatör arasında kalacağı da henüz bilinmiyor. İnsan verisi için oyundaki **Oynanış kaydı** (Ayarlar, varsayılan kapalı) kullanılacak; fiyat/denge kararı bu ölçümden sonra.');
+w();
 w('## Ne modelleniyor, ne ölçülmedi');
 w();
 w('Gerçek mantık modülleri kullanıldı: pazar fiyatları (günlük dalgalanma, satış baskısı, %15 makas), ganimet tabloları, tersane (gemi alımı, %50 iade, geliştirmelerin silinmesi, ambar kontrolü), onarım ve ölüm cezası. **Ölçülmemiş** olan savaş/ölüm/arama süreleri varsayımdır ve üç pakette aralık olarak verilir:');
@@ -61,6 +63,8 @@ w();
 w('| Strateji | kötümser | merkez | iyimser |');
 w('|---|---|---|---|');
 for (const s of STRATEGIES) w(`| ${STRAT_NAME[s]} | ${BUNDLE_NAMES.map((b) => timeCell(runs(s, 0, b), 'brigantine')).join(' | ')} |`);
+w();
+w(`⚠ Yağmacı "merkez" (${timeCell(runs('raider', 0, 'central'), 'brigantine')} dk) **doğrulanmamış tahmindir**; gerçek insan süresi bu tablonun neresine düşeceği ölçülmedi.`);
 w();
 
 w('## 2. Her gemiye ulaşma süresi (dk), merkez varsayım, politika: sırayla');
@@ -129,7 +133,7 @@ if (existsSync(botPath)) {
   const botValue = boarded.reduce((s, r) => s + r.value, 0);
   w('## 5. Gerçek oynanışla kontrol (tarayıcı botu, şalupa)');
   w();
-  w(`\`npm run bot\`: gerçek oyunda, gerçek doğma sistemiyle, ${bot.runs.length} tohum × ${bot.minutesPerSeed} dk, yağmacı bot (ticaret gemilerini kovalar, bordadan ateş eder, teslim olanı borda eder). Bot bir insandan beceriksizdir (ör. kaçan hedefi bırakıp 300 sn sonra vazgeçer); bu yüzden sonuçlar insan için **alt sınır** gibi okunmalı.`);
+  w(`\`npm run bot\`: gerçek oyunda, gerçek doğma sistemiyle, ${bot.runs.length} tohum × ${bot.minutesPerSeed} dk, yağmacı bot (ticaret gemilerini kovalar, bordadan ateş eder, teslim olanı borda eder). Bot basit bir betiktir (ör. kaçan hedefi 300 sn sonra bırakır). Sonucu insan için **kesin bir sınır oluşturmaz**: insanın botla simülatör arasında kalacağı varsayımı henüz doğrulanmadı. Bot yalnızca simülatörün varsayımlarını gerçek oyunla karşılaştırmak içindir.`);
   w();
   w('| Ölçüt | Bot (gerçek oyun) | Sim kötümser | Sim merkez | Sim iyimser |');
   w('|---|---|---|---|---|');
@@ -143,7 +147,7 @@ if (existsSync(botPath)) {
   w(`| Ölüm / 100 dk | ${fmt((deaths / Math.max(1, simMin)) * 100, 1)} | | | |`);
   w();
   const botRuns = Array.from({ length: SEEDS }, (_, i) => simulate({ strategy: 'raider', policy: POLICIES[0], assumptions: BOT_LIKE, seed: i + 1, maxMinutes: MAX_MIN }));
-  w('**Duyarlılık: bot hızında yağmacı** (findSec = ' + BOT_LIKE.findSec + ', diğerleri kötümser), ortanca [p10–p90] dk:');
+  w('**Duyarlılık (bir ölçüm değil, "bot kadar yavaş olsaydı" senaryosu): bot hızında yağmacı** (findSec = ' + BOT_LIKE.findSec + ', diğerleri kötümser), ortanca [p10–p90] dk:');
   w();
   w('| Brigantin | Fırkateyn | Kalyon | Hat Gemisi | Amiral Gemisi |');
   w('|---|---|---|---|---|');

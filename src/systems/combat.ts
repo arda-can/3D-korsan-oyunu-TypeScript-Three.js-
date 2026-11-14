@@ -31,6 +31,7 @@ export class CombatSystem {
     ship.reload[side] = ship.reloadSec;
     if (fromPlayer) {
       g.shotsFired++;
+      if (g.telemetry.enabled) g.telemetry.shot(g.nearestPrey());
       g.cam.addShake(0.35 + Math.min(1.2, ship.cannonsPerSide * 0.08));
     }
   }
@@ -59,7 +60,8 @@ export class CombatSystem {
     return parts.join(', ');
   }
 
-  private collect(r: TakeResult, x: number, z: number): void {
+  private collect(r: TakeResult, x: number, z: number, boardedUid: number | null = null): void {
+    if (this.g.telemetry.enabled) this.g.telemetry.loot(r, boardedUid);
     const text = this.describeTake(r);
     if (text) this.g.notes.push(text, 'good');
     if (r.leftBehind > 0) this.g.notes.push(`Ambar dolu: ${r.leftBehind} mal alınamadı`, 'bad');
@@ -77,7 +79,7 @@ export class CombatSystem {
     e.wp = pickWaypoint(g.rng, g.islands, e.kin.x, e.kin.z);
     g.ps.stats.plundered += 1;
     g.notes.push(`${e.def.name} yağmalandı!`, 'good');
-    this.collect(r, e.kin.x, e.kin.z);
+    this.collect(r, e.kin.x, e.kin.z, e.id);
   }
 
   sinkEnemy(e: Enemy): void {
@@ -201,6 +203,7 @@ export class CombatSystem {
           e.hp = applyDamage(e.hp, b.damage);
           e.provoked = true;
           e.sinceHit = 0;
+          if (g.telemetry.enabled) g.telemetry.hit(g.targetView(e), b.damage);
           this.noteDamage(e, b.damage, false);
           g.effects.hit(b.x, Math.max(2, b.y), b.z);
           b.dead = true;
@@ -211,6 +214,7 @@ export class CombatSystem {
         if (!g.god) {
           pl.hp = applyDamage(pl.hp, b.damage);
           g.ps.hp = pl.hp;
+          if (g.telemetry.enabled) g.telemetry.taken(b.damage);
           this.noteDamage(pl, b.damage, true);
         }
         g.effects.hit(b.x, Math.max(2, b.y), b.z);

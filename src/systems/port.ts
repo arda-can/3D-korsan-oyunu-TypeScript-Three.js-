@@ -26,6 +26,7 @@ export class PortSystem {
     this.portLock = isl.id;
     g.portVisits++;
     g.save();
+    g.telemetry.docked();
     g.portMenu.open(isl);
   }
 
@@ -34,6 +35,7 @@ export class PortSystem {
     g.refreshPlayerStats();
     g.mode = 'playing';
     g.save();
+    g.telemetry.undocked();
   }
 
   /** Borda hedefi, liman girişi, keşif ve ekran ipucu. */

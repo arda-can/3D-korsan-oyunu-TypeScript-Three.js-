@@ -35,11 +35,30 @@ export function saveSettings(s: Settings): void {
   }
 }
 
+function downloadText(name: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export interface MenuApi {
   settings: Settings;
   /** Hata ayıklama açık mı (F1 ipucunu göstermek için). */
   debug: boolean;
   restartTutorial(): void;
+  /** Oynanış kaydı (varsayılan kapalı, yalnızca yerel). */
+  telemetry: {
+    enabled(): boolean;
+    set(on: boolean): void;
+    count(): number;
+    exportJson(): string;
+    clear(): void;
+  };
   /** Kalite ayarı değişti: çizimi hemen güncelle. */
   qualityChanged(): void;
   hasSave(): boolean;
@@ -135,6 +154,7 @@ export class Menus {
       button('Vazgeç', () => this.show(this.back), 'btn big', p);
     } else {
       const s = this.api.settings;
+      let confirmDelete = false;
       el('h1', 'title small', 'Ayarlar', p);
       const slider = (label: string, min: number, max: number, step: number, value: number, set: (v: number) => void, show: (v: number) => string, disabled = false) => {
         const row = el('label', 'setting', undefined, p);
@@ -177,6 +197,33 @@ export class Menus {
       const resLabel = (r: ResolutionSetting): [ResolutionSetting, string] => [r, r === 'auto' ? 'Otomatik' : `%${r}`];
       choice('Çözünürlük', 'Otomatik: ekran çok yüksek çözünürlüklüyse çizim sayısını sınırlar', RESOLUTION_CHOICES.map(resLabel), s.quality.resolution, (v) => (s.quality.resolution = v));
       choice('Gölgeler', 'Kapatmak yavaş ekran kartlarında akıcılığı belirgin artırır', [[true, 'Açık'], [false, 'Kapalı']], s.quality.shadows, (v) => (s.quality.shadows = v));
+      // Oynanış kaydı: yalnızca bu tarayıcıda saklanır, hiçbir yere gönderilmez.
+      const t = this.api.telemetry;
+      const trow = el('div', 'setting choice', undefined, p);
+      el('span', undefined, 'Oynanış kaydı', trow);
+      const tgroup = el('div', 'choice-group', undefined, trow);
+      for (const [on, text] of [[false, 'Kapalı'], [true, 'Açık']] as const) {
+        const b = button(text, () => {
+          t.set(on);
+          this.show('settings');
+        }, `btn small${on === t.enabled() ? ' picked' : ''}`, tgroup);
+        b.title = 'Denge ölçümü için yağma denemelerini ve süreleri bu tarayıcıda saklar. Hiçbir yere gönderilmez.';
+      }
+      el('div', 'dim center', t.enabled() ? `Kayıtlı deneme: ${t.count()} · yalnızca bu cihazda` : 'Kapalı: hiçbir şey kaydedilmez.', p);
+      if (t.enabled() || t.count() > 0) {
+        const tools = el('div', 'choice-group', undefined, p);
+        button('JSON olarak indir', () => downloadText('kara-bayrak-oynanis-kaydi.json', t.exportJson()), 'btn small', tools);
+        const del = button('Kayıtları sil', () => {
+          if (!confirmDelete) {
+            confirmDelete = true;
+            del.textContent = 'Emin misin? Tekrar bas';
+            return;
+          }
+          t.clear();
+          confirmDelete = false;
+          this.show('settings');
+        }, 'btn small', tools);
+      }
       button('Öğreticiyi yeniden göster', () => this.api.restartTutorial(), 'btn', p);
       button('Geri', () => this.show(this.back), 'btn big', p);
     }

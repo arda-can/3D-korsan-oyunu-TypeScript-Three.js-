@@ -24,6 +24,7 @@ import { pixelRatioFor } from './render/quality';
 import { buildBroadsideGuide, type BroadsideGuide } from './render/shipModel';
 import { DebugPanel } from './ui/debug';
 import { fmt } from './ui/dom';
+import { GAME_VERSION, TelemetryRecorder, type Context as TelemetryContext, type TargetView } from './logic/telemetry';
 import { TUTORIAL_STEPS, TutorialState, isTutorialDone, setTutorialDone } from './logic/tutorial';
 import { TutorialPanel } from './ui/tutorialPanel';
 import { Hud, Notifications } from './ui/hud';
@@ -91,6 +92,8 @@ export class Game {
   readonly debug: DebugPanel | null;
   readonly tutorialPanel: TutorialPanel;
   readonly settings: Settings = loadSettings();
+  /** Oynanış kaydı: varsayılan kapalı, yalnızca gözlem alır (oyun durumunu etkilemez). */
+  readonly telemetry = new TelemetryRecorder(this.storage);
 
   // Sistemler: Game bunları koordine eder
   readonly combat = new CombatSystem(this);
@@ -155,6 +158,8 @@ export class Game {
       changed: () => this.refreshPlayerStats(),
       closed: () => this.port.close(),
       notify: (t, k) => this.notes.push(t, k),
+      sold: (gold, units) => this.telemetry.sale(gold, units),
+      spent: (kind, gold) => this.telemetry.spend(kind, gold),
       shipChanged: () => {
         const k = this.player.kin;
         this.createPlayerShip(k.x, k.z, k.heading);
@@ -166,6 +171,17 @@ export class Game {
       settings: this.settings,
       debug: this.debugEnabled,
       qualityChanged: () => this.applyQuality(),
+      telemetry: {
+        enabled: () => this.telemetry.enabled,
+        set: (on) => {
+          // Menüdeyken oturum açılmaz; oyuna girişte (enterPlay) başlar.
+          const inGame = this.mode !== 'menu';
+          this.telemetry.setEnabled(on, inGame ? this.telemetryCtx() : undefined, { ...this.ps.cargo });
+        },
+        count: () => this.telemetry.attemptCount,
+        exportJson: () => this.telemetry.exportJson(),
+        clear: () => this.telemetry.clear(),
+      },
       restartTutorial: () => {
         setTutorialDone(this.storage, false);
         this.notes.push('Öğretici bir sonraki oyunda / devamda yeniden başlayacak', 'info');
@@ -208,7 +224,10 @@ export class Game {
     });
     window.addEventListener('blur', autoPause);
     window.addEventListener('beforeunload', () => {
-      if (this.mode !== 'menu') this.save();
+      if (this.mode !== 'menu') {
+        this.save();
+        this.telemetry.endSession({ ...this.ps.cargo });
+      }
     });
 
     // Menü arkasında görünen başlangıç sahnesi
@@ -280,6 +299,47 @@ export class Game {
     this.menus.hide();
     this.bigMap.hide();
     this.hud.setVisible(true);
+    this.telemetry.beginSession(this.telemetryCtx(), { ...this.ps.cargo });
+  }
+
+  // ---------------------------------------------------------------- oynanış kaydı (yalnızca gözlem)
+
+  telemetryCtx(): TelemetryContext {
+    return {
+      gameVersion: GAME_VERSION,
+      shipId: this.ps.shipId,
+      upgrades: { ...this.ps.upgrades },
+      cannonsPerSide: this.stats.cannonsPerSide,
+      maxHp: this.stats.maxHp,
+      maxSpeed: Math.round(this.stats.maxSpeed * 10) / 10,
+    };
+  }
+
+  targetView(e: Enemy): TargetView {
+    const k = this.player.kin;
+    return { uid: e.id, type: e.def.id, faction: e.faction, dist: dist(k.x, k.z, e.kin.x, e.kin.z), ai: e.ai, sinking: e.sinking };
+  }
+
+  /** Oyuncuya en yakın, henüz yağmalanmamış ticaret gemisi. */
+  nearestPrey(): TargetView | null {
+    let best: Enemy | null = null;
+    let bd = Infinity;
+    const k = this.player.kin;
+    for (const e of this.enemies) {
+      if (e.faction !== 'merchant' || e.sinking || e.plundered || e.ai === 'released') continue;
+      const d = dist(k.x, k.z, e.kin.x, e.kin.z);
+      if (d < bd) {
+        bd = d;
+        best = e;
+      }
+    }
+    return best ? this.targetView(best) : null;
+  }
+
+  private observeTelemetry(dt: number, dead: boolean): void {
+    const uid = this.telemetry.targetUid;
+    const te = uid === null ? undefined : this.enemies.find((e) => e.id === uid);
+    this.telemetry.step(dt, dead, dead ? null : this.nearestPrey(), te ? this.targetView(te) : null, this.crates.length);
   }
 
   portSpawn(id: IslandId): { x: number; z: number; heading: number } {
@@ -366,6 +426,7 @@ export class Game {
     pl.hp = this.ps.hp;
     pl.damage = CONFIG.combat.baseDamage * this.stats.damageMult;
     pl.reloadSec = this.stats.reloadSec;
+    if (this.telemetry.enabled) this.telemetry.setContext(this.telemetryCtx(), { ...this.ps.cargo });
   }
 
   save(pos?: { x: number; z: number; heading: number }): boolean {
@@ -382,6 +443,7 @@ export class Game {
   pause(note?: string): void {
     this.mode = 'paused';
     this.save();
+    this.telemetry.flush();
     this.menus.showPause(note);
   }
 
@@ -418,6 +480,7 @@ export class Game {
 
   toMainMenu(): void {
     this.save();
+    this.telemetry.endSession({ ...this.ps.cargo });
     this.mode = 'menu';
     this.hud.setVisible(false);
     this.menus.showMain();
@@ -432,6 +495,7 @@ export class Game {
     // Ceza hemen uygulanır ve kaydedilir; sayfayı yenilemek cezadan kurtarmaz
     const pen = applyDeathPenalty(this.ps);
     this.save(this.portSpawn(this.ps.lastPort));
+    if (this.telemetry.enabled) this.telemetry.died(pen.goldLost, pen.cargoLost);
     this.notes.push('Gemin batıyor!', 'bad');
     this.notes.push(`Yükün tamamı (${pen.cargoLost} mal) ve ${fmt(pen.goldLost)} altın kayboldu`, 'bad');
   }
@@ -494,6 +558,7 @@ export class Game {
     if (alive) this.port.step();
     this.spawner.step(dt);
     this.stepAmbientFx(dt);
+    if (this.telemetry.enabled) this.observeTelemetry(dt, !alive);
   }
 
   /** Dümen suyu köpüğü ve hasarlı gemilerden duman. */
@@ -582,6 +647,7 @@ export class Game {
   frame(alpha: number, frameDt: number): void {
     this.controls.handle();
     this.frameCount++;
+    if (this.telemetry.enabled) this.telemetry.wall(frameDt, this.mode);
 
     const sim = this.mode === 'playing' || this.mode === 'dead';
     const animate = sim || this.mode === 'menu';

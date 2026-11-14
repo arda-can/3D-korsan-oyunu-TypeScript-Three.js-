@@ -426,6 +426,90 @@ scenario('savaş: ateş, teslim, borda, batırma', async ({ browser }) => {
   await page.close();
 });
 
+scenario('oynanış kaydı: kapalıyken çalışmaz, açıkken sonuçları değiştirmez', async ({ browser }) => {
+  // Aynı tohum, aynı betikli savaş; kayıt kapalı / açık. Tek eşzamanlı blokta koşar (döngü araya giremez).
+  const play = async (telemetryOn) => {
+    const { page, problems } = await newPage(browser);
+    await page.goto(`${BASE}/?debug&seed=5`, { waitUntil: 'load' });
+    await ev(page, () => localStorage.clear());
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(() => !!window.game && document.querySelector('.menu-panel .btn'), { timeout: 30000 });
+    if (telemetryOn) {
+      await clickText(page, '.menu-panel .btn', 'Ayarlar');
+      await ev(page, () => [...document.querySelectorAll('.setting.choice')].find((r) => r.textContent.includes('Oynanış kaydı')).querySelectorAll('.btn')[1].click());
+      await clickText(page, '.menu-panel .btn', 'Geri');
+    }
+    await startNewGame(page);
+    const sig = await ev(page, () => {
+      const g = window.game;
+      g.player.teleport(0, 1500, 0);
+      g.debugSpawn('merchantSloop');
+      const e = g.enemies.at(-1);
+      const pl = g.player;
+      const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+      const t0 = g.timeSec; // betikten önce döngünün attığı adım sayısı koşuya göre değişebilir
+      pl.kin.sail = 2;
+      for (let i = 0; i < 4200 && g.mode !== 'port'; i++) {
+        const k = pl.kin;
+        const dx = e.kin.x - k.x;
+        const dz = e.kin.z - k.z;
+        const d = Math.hypot(dx, dz);
+        const err = wrap(Math.atan2(dx, dz) - k.heading + (d < 130 ? -Math.PI / 2 : 0));
+        g.input.down.delete('KeyA');
+        g.input.down.delete('KeyD');
+        if (err > 0.06) g.input.down.add('KeyA');
+        else if (err < -0.06) g.input.down.add('KeyD');
+        if (d < 230) { g.fire(pl, 'port', 0, true); g.fire(pl, 'starboard', 0, true); }
+        g.step(1 / 60);
+        if (g.mode === 'port') g.portMenu.close();
+      }
+      g.input.down.clear();
+      const k = pl.kin;
+      return {
+        t: Math.round((g.timeSec - t0) * 1e6) / 1e6, gold: g.ps.gold, hp: pl.hp, x: k.x, z: k.z, heading: k.heading, shots: g.shotsFired,
+        enemies: g.enemies.map((x) => [x.id, x.def.id, x.ai, Math.round(x.hp * 1000) / 1000, x.kin.x, x.kin.z]),
+        cargo: JSON.stringify(g.ps.cargo), rng: g.rng(),
+      };
+    });
+    const keys = await ev(page, () => Object.keys(localStorage).filter((k) => k.startsWith('karaBayrak.telemetry')));
+    const tel = await ev(page, () => ({ enabled: window.game.telemetry.enabled, sessions: window.game.telemetry.sessions.length, play: window.game.telemetry.sessions[0]?.playSec ?? 0, attempts: window.game.telemetry.attemptCount }));
+    check('konsol temiz', problems.length === 0, problems.join(' | '));
+    return { page, sig, keys, tel };
+  };
+
+  const off = await play(false);
+  check('varsayılan kapalı: kayıt anahtarı yok, oturum yok', !off.tel.enabled && off.keys.length === 0 && off.tel.sessions === 0, JSON.stringify({ k: off.keys, t: off.tel }));
+  check('betik gerçekten savaştı (ateş edildi)', off.sig.shots > 0, `atış ${off.sig.shots}`);
+  await off.page.close();
+
+  const on = await play(true);
+  check('kayıt açık: ayar saklandı, oturum ve süre var', on.tel.enabled && on.keys.includes('karaBayrak.telemetry.enabled') && on.tel.sessions >= 1 && on.tel.play > 10, JSON.stringify(on.tel));
+  check('kayıt açıkken oyun sonucu birebir aynı (konum, altın, can, düşmanlar, rastgele sayı akışı)', JSON.stringify(on.sig) === JSON.stringify(off.sig), JSON.stringify(on.sig).slice(0, 160) + ' ≠ ' + JSON.stringify(off.sig).slice(0, 160));
+  const att = await ev(on.page, () => {
+    window.game.telemetry.endSession(); // açık denemeyi kapatır
+    return window.game.telemetry.sessions.flatMap((s) => s.attempts).map((a) => [a.outcome, a.shots > 0, a.searchSec >= 0]);
+  });
+  check('açıkken en az bir deneme kaydedildi (sonuç + atış)', att.length >= 1 && att.some((a) => a[1]), JSON.stringify(att));
+
+  // Arayüz: dışa aktarma ve iki adımlı silme
+  await ev(on.page, () => window.game.pause());
+  await clickText(on.page, '.menu-panel .btn', 'Ayarlar');
+  const ui = await ev(on.page, () => {
+    const txt = document.querySelector('.menu-panel').textContent;
+    return { export: txt.includes('JSON olarak indir'), del: txt.includes('Kayıtları sil'), local: txt.includes('yalnızca bu cihazda') };
+  });
+  check('ayarlarda dışa aktarma, silme ve "yalnızca bu cihazda" notu var', ui.export && ui.del && ui.local, JSON.stringify(ui));
+  const exp = await ev(on.page, () => JSON.parse(window.game.telemetry.exportJson()));
+  check('dışa aktarılan JSON: sürüm, özet ve oturumlar', exp.version === 1 && Array.isArray(exp.summary) && exp.sessions.length >= 1 && typeof exp.sessions[0].ctx.shipId === 'string' && exp.sessions[0].ctx.gameVersion, `sürüm ${exp.version}`);
+  await clickText(on.page, '.menu-panel .btn', 'Kayıtları sil');
+  check('silme ilk basışta onay ister, hemen silmez', (await ev(on.page, () => window.game.telemetry.sessions.length)) >= 1);
+  await clickText(on.page, '.menu-panel .btn', 'Emin misin');
+  check('onaylayınca kayıtlar silinir', (await ev(on.page, () => ({ s: window.game.telemetry.sessions.length, k: localStorage.getItem('karaBayrak.telemetry') }))).k === null);
+  await ev(on.page, () => [...document.querySelectorAll('.setting.choice')].find((r) => r.textContent.includes('Oynanış kaydı')).querySelectorAll('.btn')[0].click());
+  check('kapatınca ayar anahtarı silinir', await ev(on.page, () => localStorage.getItem('karaBayrak.telemetry.enabled') === null && !window.game.telemetry.enabled));
+  await on.page.close();
+});
+
 // ------------------------------------------------------------------ çalıştırıcı
 
 const server = await startServer();

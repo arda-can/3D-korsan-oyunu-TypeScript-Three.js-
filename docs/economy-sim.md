@@ -2,6 +2,8 @@
 
 Tohum sayısı: 12 (her hücre ortanca [p10–p90], dakika). Üst süre: 600 dk. Fiyat/denge değerleri **değiştirilmedi**; bu rapor mevcut `src/data` tablolarını ölçer.
 
+> **DOĞRULANMAMIŞ TAHMİN.** Bu rapordaki süreler (ör. yağmacı için "merkez" Brigantin ≈ 11 dk) simülatörün **varsayımlarına** bağlıdır; insan oynanışıyla ölçülmedi. Bot sonucu (bölüm 5) kesin bir alt ya da üst sınır DEĞİLDİR: insan hızının botla simülatör arasında kalacağı da henüz bilinmiyor. İnsan verisi için oyundaki **Oynanış kaydı** (Ayarlar, varsayılan kapalı) kullanılacak; fiyat/denge kararı bu ölçümden sonra.
+
 ## Ne modelleniyor, ne ölçülmedi
 
 Gerçek mantık modülleri kullanıldı: pazar fiyatları (günlük dalgalanma, satış baskısı, %15 makas), ganimet tabloları, tersane (gemi alımı, %50 iade, geliştirmelerin silinmesi, ambar kontrolü), onarım ve ölüm cezası. **Ölçülmemiş** olan savaş/ölüm/arama süreleri varsayımdır ve üç pakette aralık olarak verilir:
@@ -26,6 +28,8 @@ Sınırlamalar: ticaret tek mal/tek yön planlanır (en iyi altın/sn); yağmac�
 | Tüccar | 40 [40–40] | 28 [28–28] | 28 [28–28] |
 | Yağmacı | 20 [15–26] | 11 [8–12] | 5 [4–6] |
 | Karma | 22 [19–27] | 12 [10–17] | 7 [4–10] |
+
+⚠ Yağmacı "merkez" (11 [8–12] dk) **doğrulanmamış tahmindir**; gerçek insan süresi bu tablonun neresine düşeceği ölçülmedi.
 
 ## 2. Her gemiye ulaşma süresi (dk), merkez varsayım, politika: sırayla
 
@@ -80,7 +84,7 @@ Gemi harcamaları: tüm gemileri sırayla almanın iadeler sonrası toplam bedel
 
 ## 5. Gerçek oynanışla kontrol (tarayıcı botu, şalupa)
 
-`npm run bot`: gerçek oyunda, gerçek doğma sistemiyle, 3 tohum × 25 dk, yağmacı bot (ticaret gemilerini kovalar, bordadan ateş eder, teslim olanı borda eder). Bot bir insandan beceriksizdir (ör. kaçan hedefi bırakıp 300 sn sonra vazgeçer); bu yüzden sonuçlar insan için **alt sınır** gibi okunmalı.
+`npm run bot`: gerçek oyunda, gerçek doğma sistemiyle, 3 tohum × 25 dk, yağmacı bot (ticaret gemilerini kovalar, bordadan ateş eder, teslim olanı borda eder). Bot basit bir betiktir (ör. kaçan hedefi 300 sn sonra bırakır). Sonucu insan için **kesin bir sınır oluşturmaz**: insanın botla simülatör arasında kalacağı varsayımı henüz doğrulanmadı. Bot yalnızca simülatörün varsayımlarını gerçek oyunla karşılaştırmak içindir.
 
 | Ölçüt | Bot (gerçek oyun) | Sim kötümser | Sim merkez | Sim iyimser |
 |---|---|---|---|---|
@@ -92,7 +96,7 @@ Gemi harcamaları: tüm gemileri sırayla almanın iadeler sonrası toplam bedel
 | Değer/dk (onarım öncesi) | 39 | 200 | 362 | 1322 |
 | Ölüm / 100 dk | 1.3 | | | |
 
-**Duyarlılık: bot hızında yağmacı** (findSec = 700, diğerleri kötümser), ortanca [p10–p90] dk:
+**Duyarlılık (bir ölçüm değil, "bot kadar yavaş olsaydı" senaryosu): bot hızında yağmacı** (findSec = 700, diğerleri kötümser), ortanca [p10–p90] dk:
 
 | Brigantin | Fırkateyn | Kalyon | Hat Gemisi | Amiral Gemisi |
 |---|---|---|---|---|

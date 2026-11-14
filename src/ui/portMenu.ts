@@ -21,6 +21,9 @@ export interface PortApi {
   notify(text: string, kind?: NoteKind): void;
   /** Oyuncunun gemisi değişti: modeli ve değerleri yeniden kur. */
   shipChanged(): void;
+  /** Oynanış kaydı için gerçekleşen altın hareketleri (oyun durumunu etkilemez). */
+  sold(gold: number, units: number): void;
+  spent(kind: 'trade' | 'repair' | 'upgrade' | 'ship', gold: number): void;
 }
 
 /** Meyhane içeriği hazır olunca true yapılır. */
@@ -151,13 +154,18 @@ export class PortMenu {
         const b = button(`Al ${n}`, () => this.act(() => {
           const r = buyGoods(p, m, isl, g, n, day, capacity);
           if (!r.ok) this.api.notify(r.reason === 'cargoFull' ? 'Ambar dolu!' : 'Altın yetmiyor!', 'bad');
+          else this.api.spent('trade', r.total);
         }), 'btn small', buyTd);
         b.disabled = free <= 0 || p.gold < bp;
       }
       const sellTd = el('td', 'actions', undefined, tr);
-      const s1 = button('Sat 1', () => this.act(() => void sellGoods(p, m, isl, g, 1, day)), 'btn small', sellTd);
+      const s1 = button('Sat 1', () => this.act(() => {
+        const r = sellGoods(p, m, isl, g, 1, day);
+        if (r.ok) this.api.sold(r.total, r.qty);
+      }), 'btn small', sellTd);
       const sAll = button('Hepsini Sat', () => this.act(() => {
         const r = sellGoods(p, m, isl, g, p.cargo[g], day);
+        if (r.ok) this.api.sold(r.total, r.qty);
         if (r.ok) this.api.notify(`${r.qty} ${GOODS[g].name} satıldı: +${fmt(r.total)} altın`, 'good');
       }), 'btn small', sellTd);
       s1.disabled = sAll.disabled = p.cargo[g] <= 0;
@@ -183,7 +191,11 @@ export class PortMenu {
       const td = el('td', 'actions', undefined, tr);
       if (check.ok || check.reason === 'gold') {
         const b = button(`Geliştir · ${fmt(check.cost)} altın`, () => this.act(() => {
-          if (buyUpgrade(p, id, isl).ok) this.api.notify(`${def.name} seviye ${p.upgrades[id]} oldu`, 'good');
+          const r = buyUpgrade(p, id, isl);
+          if (r.ok) {
+            this.api.spent('upgrade', r.cost);
+            this.api.notify(`${def.name} seviye ${p.upgrades[id]} oldu`, 'good');
+          }
         }), 'btn small wide', td);
         b.disabled = !check.ok;
       } else if (check.reason === 'max') {
@@ -225,6 +237,7 @@ export class PortMenu {
         const b = button(`Satın al · ${fmt(o.net)} altın`, () => this.act(() => {
           const r = buyShip(p, o.id, isl);
           if (r.ok) {
+            this.api.spent('ship', r.net);
             this.api.shipChanged();
             this.api.notify(`${SHIPS[o.id].name} aldın!`, 'good');
           }
@@ -253,6 +266,7 @@ export class PortMenu {
     const label = affordable >= missing ? `Tamamını Onar · ${fmt(cost)} altın` : `Yettiği Kadar Onar (${affordable} can) · ${fmt(affordable * isl.repairCostPerHp)} altın`;
     const b = button(label, () => this.act(() => {
       const r = repair(p, isl);
+      if (r.repaired > 0) this.api.spent('repair', r.cost);
       if (r.repaired > 0) this.api.notify(`${r.repaired} can onarıldı: -${fmt(r.cost)} altın`, 'good');
     }), 'btn primary', box);
     b.disabled = affordable <= 0;
