@@ -64,6 +64,8 @@ function safeStorage(): StorageLike {
 }
 
 export class Game {
+  /** Sınama ve ölçüm için: dünya rastgeleliğini sabitler (?debug&seed=N). null = rastgele. */
+  static seed: number | null = null;
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly cam: FollowCamera;
@@ -75,7 +77,7 @@ export class Game {
   readonly loop: FixedLoop;
   readonly storage = safeStorage();
   readonly islands: IslandDef[] = activeIslands();
-  readonly rng = mulberry32((Date.now() ^ 0x9e3779b9) >>> 0);
+  readonly rng = mulberry32((Game.seed ?? (Date.now() ^ 0x9e3779b9)) >>> 0);
 
   // Arayüz
   readonly notes: Notifications;

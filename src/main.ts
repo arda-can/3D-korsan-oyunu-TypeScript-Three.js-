@@ -8,6 +8,8 @@ const ui = document.getElementById('ui')!;
 const params = new URLSearchParams(location.search);
 const debug = import.meta.env.DEV || params.has('debug');
 
+if (debug && params.has('seed')) Game.seed = Number(params.get('seed'));
+
 try {
   const game = new Game(container, ui, { debug });
   game.start();
