@@ -209,11 +209,17 @@ export class PortMenu {
       for (const v of [fmt(s.hp), String(s.cannonsPerSide), String(s.maxSpeed), String(s.cargo), String(s.crew)]) el('td', 'num', v, tr);
       action(el('td', 'actions', undefined, tr));
     };
-    row(`${cur.name} (şu an)`, cur, (td) => el('span', 'dim', 'Mevcut', td));
+    // Mevcut gemi geliştirmeleriyle gösterilir; karşılaştırma gerçek değerlere göre olsun
+    const eff = computeStats(p.shipId, p.upgrades);
+    row(`${cur.name} (şu an)`, { ...cur, hp: eff.maxHp, maxSpeed: Math.round(eff.maxSpeed * 10) / 10, cargo: eff.cargo }, (td) => el('span', 'dim', 'Mevcut', td));
     for (const o of offers) {
       row(SHIPS[o.id].name, SHIPS[o.id], (td) => {
         if (o.reason === 'notLarger') {
           el('span', 'dim', 'Daha küçük', td);
+          return;
+        }
+        if (o.reason === 'cargo') {
+          el('span', 'dim', `Ambar sığmıyor (en fazla ${SHIPS[o.id].cargo}): fazla yükü sat`, td);
           return;
         }
         const b = button(`Satın al · ${fmt(o.net)} altın`, () => this.act(() => {

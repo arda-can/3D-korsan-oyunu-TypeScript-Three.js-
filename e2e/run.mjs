@@ -132,20 +132,49 @@ scenario('gemi satın alma: şalupadan Amiral Gemisi\'ne', async ({ browser }) =
   const { page, problems } = await newPage(browser);
   await openFresh(page);
   await startNewGame(page);
-  await ev(page, () => {
-    const g = window.game;
-    const isl = g.islands.find((i) => i.id === 'firtinaBurnu');
-    g.ps.gold = 400000;
-    g.portLock = null;
-    g.player.teleport(isl.x + 18, isl.z + isl.radius + 40, 0);
-  });
-  await page.waitForFunction(() => window.game.mode === 'port', { timeout: 10000 });
+  const goPort = async (id) => {
+    await ev(page, (id) => {
+      const g = window.game;
+      const isl = g.islands.find((i) => i.id === id);
+      g.ps.gold = 400000;
+      g.portLock = null;
+      g.player.teleport(isl.x + 18, isl.z + isl.radius + 40, 0);
+    }, id);
+    await page.waitForFunction(() => window.game.mode === 'port', { timeout: 10000 });
+  };
+  // 1) Kızıl Liman: gerçek geliştirmelerle Brigantin al, geliştirmeler sıfırlanmalı
+  await goPort('kizilLiman');
+  await ev(page, () => { const g = window.game; g.ps.upgrades.hull = 3; g.ps.upgrades.sails = 2; });
+  await clickText(page, '.tab', 'Gemiler');
+  await ev(page, () => [...document.querySelectorAll('.port-body tbody tr')].find((r) => r.firstChild.textContent === 'Brigantin').querySelector('button').click());
+  const br = await ev(page, () => ({ ship: window.game.ps.shipId, up: Object.values(window.game.ps.upgrades).reduce((a, b) => a + b, 0), hp: window.game.player.hp, max: window.game.player.maxHp }));
+  check('Brigantin alındı, gerçek geliştirmeler sıfırlandı, tam can', br.ship === 'brigantine' && br.up === 0 && br.hp === br.max, JSON.stringify(br));
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.game.mode === 'playing');
+  // 2) Fırtına Burnu: kalan gemiler
+  await goPort('firtinaBurnu');
   const tabs = await ev(page, () => [...document.querySelectorAll('.tab')].map((t) => t.textContent).join(','));
   check('Fırtına Burnu: Gemiler sekmesi var', tabs.includes('Gemiler'), tabs);
   await clickText(page, '.tab', 'Gemiler');
   let prevLen = await ev(page, () => window.game.player.length);
+  // Gerçek sıfırlama sınaması: önce geliştirme al, sonra gemi değiştir
   const names = ['Fırkateyn', 'Kalyon', 'Hat Gemisi', 'Amiral Gemisi'];
   for (const name of names) {
+    if (name === 'Hat Gemisi') {
+      // Kalyon'da ambar geliştirmesi 4 ve 240 yükle Hat Gemisi (taban 230) alınamaz
+      await ev(page, () => { const g = window.game; g.ps.upgrades.cargo = 4; g.ps.cargo.rum = 240; });
+      await clickText(page, '.tab', 'Gemiler');
+      const blocked = await ev(page, () => {
+        const row = [...document.querySelectorAll('.port-body tbody tr')].find((r) => r.firstChild.textContent === 'Hat Gemisi');
+        return { btn: !!row.querySelector('button'), text: row.textContent };
+      });
+      check('yük sığmıyorsa Hat Gemisi alınamaz (düğme yok, neden yazılı)', !blocked.btn && blocked.text.includes('Ambar sığmıyor'), blocked.text.slice(-60));
+      const cur = await ev(page, () => [...document.querySelectorAll('.port-body tbody tr')].find((r) => r.firstChild.textContent.includes('şu an')).textContent);
+      check('"şu an" satırı geliştirmeli ambarı gösterir (240)', cur.includes('240'), cur);
+      await ev(page, () => { window.game.ps.cargo.rum = 100; });
+      await clickText(page, '.tab', 'Gemiler');
+    }
+    await ev(page, () => { const g = window.game; g.ps.upgrades.hull = g.ps.upgrades.hull || 1; });
     await ev(page, (name) => {
       const row = [...document.querySelectorAll('.port-body tbody tr')].find((r) => r.firstChild.textContent === name);
       row.querySelector('button').click();
@@ -153,6 +182,10 @@ scenario('gemi satın alma: şalupadan Amiral Gemisi\'ne', async ({ browser }) =
     const s = await ev(page, () => ({ ship: window.game.ps.shipId, len: window.game.player.length, cannons: window.game.player.cannonsPerSide, hp: window.game.player.hp, max: window.game.player.maxHp }));
     check(`${name} alındı, gemi büyüdü`, s.len > prevLen && s.hp === s.max, JSON.stringify(s));
     prevLen = s.len;
+    if (name === 'Fırkateyn') {
+      const up = await ev(page, () => Object.values(window.game.ps.upgrades).reduce((a, b) => a + b, 0));
+      check('gemi değişince gerçek geliştirmeler sıfırlandı', up === 0, `toplam seviye ${up}`);
+    }
     await clickText(page, '.tab', 'Gemiler');
   }
   const f = await ev(page, () => ({ ship: window.game.ps.shipId, cannons: window.game.player.cannonsPerSide, upgrades: Object.values(window.game.ps.upgrades).reduce((a, b) => a + b, 0) }));

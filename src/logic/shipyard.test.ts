@@ -78,6 +78,50 @@ describe('gemiler ve satın alma', () => {
     expect(p.shipId).toBe('galleon');
   });
 
+  it('yük yeni geminin taban ambarına sığmıyorsa satın alma engellenir (Kalyon ambar 4 → Hat Gemisi)', () => {
+    const p = createNewPlayer();
+    p.gold = 1e6;
+    p.shipId = 'galleon';
+    p.upgrades.cargo = 4; // 150 * 1,6 = 240
+    p.cargo.rum = 240;
+    expect(computeStats('galleon', p.upgrades).cargo).toBe(240);
+    const o = shipOffers(p, firtina).find((x) => x.id === 'manowar')!;
+    expect(o).toMatchObject({ ok: false, reason: 'cargo' });
+    expect(buyShip(p, 'manowar', firtina)).toMatchObject({ ok: false, reason: 'cargo' });
+    expect(p.shipId).toBe('galleon');
+    expect(p.gold).toBe(1e6);
+    expect(p.upgrades.cargo).toBe(4);
+    p.cargo.rum = 230; // tam sığar
+    expect(buyShip(p, 'manowar', firtina).ok).toBe(true);
+    expect(p.cargo.rum).toBe(230);
+    expect(p.upgrades.cargo).toBe(0);
+  });
+
+  it('Hat Gemisi → Amiral Gemisi geçişinde de ambar kontrolü işler', () => {
+    const p = createNewPlayer();
+    p.gold = 1e6;
+    p.shipId = 'manowar';
+    p.upgrades.cargo = 5;
+    p.cargo.sugar = 400;
+    expect(buyShip(p, 'flagship', firtina)).toMatchObject({ ok: false, reason: 'cargo' });
+    p.cargo.sugar = 320;
+    expect(buyShip(p, 'flagship', firtina).ok).toBe(true);
+  });
+
+  it('ambar kontrolü hiçbir geçişte yük + kapasite tutarsızlığı bırakmaz', () => {
+    for (let i = 0; i < SHIP_ORDER.length - 1; i++) {
+      for (let j = i + 1; j < SHIP_ORDER.length; j++) {
+        const p = createNewPlayer();
+        p.gold = 1e7;
+        p.shipId = SHIP_ORDER[i];
+        p.upgrades.cargo = 5;
+        p.cargo.rum = computeStats(SHIP_ORDER[i], p.upgrades).cargo;
+        const r = buyShip(p, SHIP_ORDER[j], firtina);
+        if (r.ok) expect(p.cargo.rum).toBeLessThanOrEqual(computeStats(p.shipId, p.upgrades).cargo);
+      }
+    }
+  });
+
   it('geliştirme ücreti gemiyle ölçeklenir', () => {
     expect(upgradeCost('hull', 0)).toBe(300);
     expect(upgradeCost('hull', 0, 'galleon')).toBe(1200);

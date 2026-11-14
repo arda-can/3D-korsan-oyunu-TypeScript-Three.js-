@@ -1,6 +1,7 @@
 import type { IslandDef } from '../data/islands';
 import { SHIPS, SHIP_ORDER, SHIP_TRADE_IN_FRAC } from '../data/ships';
 import type { ShipId } from '../data/types';
+import { cargoUsed } from './economy';
 import { emptyUpgrades, type PlayerState } from './player';
 import { computeStats } from './upgrades';
 
@@ -29,6 +30,8 @@ export function shipOffers(player: PlayerState, island: IslandDef): ShipOffer[] 
     const tradeIn = tradeInValue(player.shipId);
     const net = Math.max(0, SHIPS[id].price - tradeIn);
     if (SHIP_ORDER.indexOf(id) <= cur) return { id, tradeIn, net, ok: false, reason: 'notLarger' as const };
+    // Geliştirmeler sıfırlanacağı için yeni geminin ambarı taban değerdir; taşınan yük sığmalı
+    if (cargoUsed(player.cargo) > computeStats(id, emptyUpgrades()).cargo) return { id, tradeIn, net, ok: false, reason: 'cargo' as const };
     if (player.gold < net) return { id, tradeIn, net, ok: false, reason: 'gold' as const };
     return { id, tradeIn, net, ok: true };
   });
