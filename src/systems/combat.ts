@@ -1,0 +1,266 @@
+import { updateEnemy, type AiWorld } from '../ai/enemyController';
+import { pickWaypoint } from '../ai/spawnRules';
+import { CONFIG } from '../data/config';
+import { solidRadius } from '../data/islands';
+import { Cannonball, Crate } from '../entities/projectiles';
+import type { Enemy, Ship } from '../entities/ship';
+import { applyDamage, broadsideShots, pointHitsShip, stepBall, type Side } from '../logic/combat';
+import { emptyLoot, sinkLoot, splitIntoCrates, takeLoot, type TakeResult } from '../logic/loot';
+import { dist } from '../logic/mathx';
+import { randRange } from '../logic/rng';
+import { applyWorldBounds, resolveCircleCollision, stepKinematics } from '../logic/sailing';
+import { describeGoods, fmt } from '../ui/dom';
+import { waveHeight } from '../world/ocean';
+import type { Game } from '../game';
+
+/** Savaş: ateş, güllelerin uçuşu ve isabeti, hasar sayıları, düşman yapay zekâsı, batırma, borda ve ganimet. */
+export class CombatSystem {
+  /** Aynı gemiye kısa sürede inen hasarlar tek sayıda toplanıp gösterilir. */
+  readonly dmgAcc = new Map<number, { ship: Ship; dmg: number; t: number; taken: boolean }>();
+
+  constructor(private readonly g: Game) {}
+
+  fire(ship: Ship, side: Side, aimOffset: number, fromPlayer: boolean): void {
+    const g = this.g;
+    if (ship.reload[side] > 0 || ship.cannonsPerSide <= 0) return;
+    for (const shot of broadsideShots(ship.kin, ship, ship.cannonsPerSide, side, g.rng, aimOffset)) {
+      const b = new Cannonball(shot, ship.damage, fromPlayer);
+      g.scene.add(b.mesh);
+      g.balls.push(b);
+    }
+    ship.reload[side] = ship.reloadSec;
+    if (fromPlayer) {
+      g.shotsFired++;
+      g.cam.addShake(0.35 + Math.min(1.2, ship.cannonsPerSide * 0.08));
+    }
+  }
+
+  noteDamage(ship: Ship, dmg: number, taken: boolean): void {
+    const cur = this.dmgAcc.get(ship.id);
+    if (cur) cur.dmg += dmg;
+    else this.dmgAcc.set(ship.id, { ship, dmg, t: 0.3, taken });
+  }
+
+  flushDamage(dt: number): void {
+    for (const [id, e] of this.dmgAcc) {
+      e.t -= dt;
+      if (e.t > 0) continue;
+      const p = e.ship.view.root.position;
+      this.g.bars.pop(p.x, e.ship.length * 0.5 + 6, p.z, `-${Math.max(1, Math.round(e.dmg))}`, e.taken ? 'taken' : 'dealt');
+      this.dmgAcc.delete(id);
+    }
+  }
+
+  private describeTake(r: TakeResult): string {
+    const parts: string[] = [];
+    if (r.gold > 0) parts.push(`+${fmt(r.gold)} altın`);
+    const goods = describeGoods(r.goods);
+    if (goods) parts.push(goods);
+    return parts.join(', ');
+  }
+
+  private collect(r: TakeResult, x: number, z: number): void {
+    const text = this.describeTake(r);
+    if (text) this.g.notes.push(text, 'good');
+    if (r.leftBehind > 0) this.g.notes.push(`Ambar dolu: ${r.leftBehind} mal alınamadı`, 'bad');
+    this.g.effects.sparkle(x, 4, z);
+  }
+
+  /** Teslim olan gemiye borda: ganimetin tamamı alınır, gemi serbest kalır. */
+  board(e: Enemy): void {
+    const g = this.g;
+    const r = takeLoot(g.ps, e.loot, g.stats.cargo);
+    e.plundered = true;
+    e.loot = emptyLoot();
+    e.ai = 'released';
+    e.aiTime = 0;
+    e.wp = pickWaypoint(g.rng, g.islands, e.kin.x, e.kin.z);
+    g.ps.stats.plundered += 1;
+    g.notes.push(`${e.def.name} yağmalandı!`, 'good');
+    this.collect(r, e.kin.x, e.kin.z);
+  }
+
+  sinkEnemy(e: Enemy): void {
+    const g = this.g;
+    e.ai = 'sinking';
+    e.sinkT = 0;
+    e.kin.sail = 0;
+    g.ps.stats.sunk += 1;
+    g.effects.splash(e.kin.x, e.kin.z, 2);
+    let crates = 0;
+    if (!e.plundered) {
+      for (const loot of splitIntoCrates(sinkLoot(e.loot), CONFIG.loot.crateCount, g.rng)) {
+        const c = new Crate(
+          e.kin.x + randRange(g.rng, -14, 14),
+          e.kin.z + randRange(g.rng, -14, 14),
+          loot,
+          CONFIG.loot.crateLifetimeSec,
+        );
+        g.scene.add(c.mesh);
+        g.crates.push(c);
+        crates++;
+      }
+    }
+    e.loot = emptyLoot();
+    g.notes.push(`${e.def.name} battı!${crates > 0 ? ' Sandıklar denizde, 30 saniyen var.' : ''}`, 'info');
+  }
+
+  stepEnemies(dt: number, alive: boolean): void {
+    const g = this.g;
+    const pl = g.player;
+    const world: AiWorld = {
+      player: pl,
+      playerAlive: alive,
+      windDir: g.wind.dir,
+      dt,
+      rng: g.rng,
+      islands: g.islands,
+      fire: (e, side, off) => this.fire(e, side, off, false),
+      onSurrender: (e) => {
+        e.showWhiteFlag();
+        g.notes.push(`${e.def.name} teslim oldu! Yanaş ve F ile borda et`, 'good');
+      },
+    };
+
+    let removed = false;
+    for (const e of g.enemies) {
+      e.savePrev();
+      if (e.sinking) {
+        e.sinkT += dt;
+        e.kin.speed *= 0.96;
+        e.kin.x += Math.sin(e.kin.heading) * e.kin.speed * dt;
+        e.kin.z += Math.cos(e.kin.heading) * e.kin.speed * dt;
+        if (e.sinkT >= CONFIG.death.sinkDuration) removed = true;
+        continue;
+      }
+      updateEnemy(e, world);
+      stepKinematics(e.kin, e.rudder, e.handling, g.wind.dir, dt);
+      applyWorldBounds(e.kin, dt);
+      for (const isl of g.islands) resolveCircleCollision(e.kin, isl.x, isl.z, solidRadius(isl));
+      e.tickReload(dt);
+
+      // Oyuncuyla iç içe geçmeyi önle
+      const d = dist(pl.kin.x, pl.kin.z, e.kin.x, e.kin.z);
+      const min = (pl.length + e.length) * 0.3;
+      if (alive && d < min && d > 1e-3) {
+        const push = (min - d) / 2;
+        const nx = (e.kin.x - pl.kin.x) / d;
+        const nz = (e.kin.z - pl.kin.z) / d;
+        e.kin.x += nx * push;
+        e.kin.z += nz * push;
+        pl.kin.x -= nx * push;
+        pl.kin.z -= nz * push;
+      }
+
+      // İşi bitmiş, uzakta kalmış gemileri sessizce kaldır
+      const done = e.ai === 'released' || e.ai === 'surrendered';
+      e.idleFar = done && d > 750 ? e.idleFar + dt : 0;
+      if (e.idleFar > 12) {
+        e.sinkT = CONFIG.death.sinkDuration;
+        removed = true;
+      }
+    }
+
+    if (removed) {
+      g.enemies = g.enemies.filter((e) => {
+        if (e.sinkT < CONFIG.death.sinkDuration) return true;
+        g.removeShip(e);
+        if (g.port.boardTarget === e) g.port.boardTarget = null;
+        return false;
+      });
+    }
+  }
+
+  stepBalls(dt: number, alive: boolean): void {
+    const g = this.g;
+    const pl = g.player;
+    let anyDead = false;
+    for (const b of g.balls) {
+      if (b.dead) {
+        anyDead = true;
+        continue;
+      }
+      if (!b.fired) {
+        b.delay -= dt;
+        if (b.delay > 0) continue;
+        b.fired = true;
+        const sp = Math.hypot(b.vx, b.vz) || 1;
+        g.effects.muzzle(b.x, b.y, b.z, b.vx / sp, b.vz / sp);
+      }
+      b.savePrev();
+      stepBall(b, dt);
+      b.trailT -= dt;
+      if (b.trailT <= 0) {
+        b.trailT = 0.045;
+        g.effects.trail(b.x, b.y, b.z);
+      }
+
+      if (b.fromPlayer) {
+        for (const e of g.enemies) {
+          if (e.sinking || !pointHitsShip(b.x, b.y, b.z, e.box)) continue;
+          e.hp = applyDamage(e.hp, b.damage);
+          e.provoked = true;
+          e.sinceHit = 0;
+          this.noteDamage(e, b.damage, false);
+          g.effects.hit(b.x, Math.max(2, b.y), b.z);
+          b.dead = true;
+          if (e.hp <= 0) this.sinkEnemy(e);
+          break;
+        }
+      } else if (alive && pointHitsShip(b.x, b.y, b.z, pl.box)) {
+        if (!g.god) {
+          pl.hp = applyDamage(pl.hp, b.damage);
+          g.ps.hp = pl.hp;
+          this.noteDamage(pl, b.damage, true);
+        }
+        g.effects.hit(b.x, Math.max(2, b.y), b.z);
+        g.cam.addShake(1.4);
+        b.dead = true;
+        if (pl.hp <= 0) g.die();
+      }
+
+      if (!b.dead) {
+        for (const isl of g.islands) {
+          if (dist(b.x, b.z, isl.x, isl.z) < isl.radius * CONFIG.world.islandShot && b.y < 14) {
+            g.effects.smoke(b.x, Math.max(3, b.y), b.z, 0xcbb98a);
+            b.dead = true;
+            break;
+          }
+        }
+      }
+      if (!b.dead && b.y <= waveHeight(b.x, b.z, g.waveTime) * 0.7) {
+        g.effects.splash(b.x, b.z);
+        b.dead = true;
+      }
+      if (b.dead) anyDead = true;
+    }
+    if (anyDead) {
+      g.balls = g.balls.filter((b) => {
+        if (!b.dead) return true;
+        g.scene.remove(b.mesh);
+        return false;
+      });
+    }
+  }
+
+  stepCrates(dt: number, alive: boolean): void {
+    const g = this.g;
+    const pl = g.player.kin;
+    let changed = false;
+    for (const c of g.crates) {
+      c.ttl -= dt;
+      if (alive && c.ttl > 0 && dist(pl.x, pl.z, c.x, c.z) < CONFIG.loot.cratePickupRange) {
+        this.collect(takeLoot(g.ps, c.loot, g.stats.cargo), c.x, c.z);
+        c.ttl = 0;
+      }
+      if (c.ttl <= 0) changed = true;
+    }
+    if (changed) {
+      g.crates = g.crates.filter((c) => {
+        if (c.ttl > 0) return true;
+        g.scene.remove(c.mesh);
+        return false;
+      });
+    }
+  }
+}

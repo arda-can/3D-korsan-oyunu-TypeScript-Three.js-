@@ -1,22 +1,19 @@
 import * as THREE from 'three';
-import { updateEnemy, type AiWorld } from './ai/enemyController';
-import { desiredEnemyCount, navyChance, pickSpawnPoint, pickWaypoint } from './ai/spawnRules';
 import { CONFIG } from './data/config';
-import { ENEMIES, activeEnemies, type EnemyDef } from './data/enemies';
+import { activeEnemies } from './data/enemies';
 import { ISLAND_BY_ID, STARTING_ISLAND, activeIslands, solidRadius, type IslandDef } from './data/islands';
 import { SHIPS } from './data/ships';
 import type { EnemyTypeId, IslandId } from './data/types';
 import { Cannonball, Crate } from './entities/projectiles';
 import { Enemy, Ship } from './entities/ship';
 import { Input } from './input';
-import { applyDamage, broadsideShots, pointHitsShip, stepBall, type Side } from './logic/combat';
+import { type Side } from './logic/combat';
 import { advanceMarket, cargoUsed, createMarket, type MarketState } from './logic/economy';
-import { emptyLoot, generateLoot, sinkLoot, splitIntoCrates, takeLoot, type TakeResult } from './logic/loot';
-import { DEG, dist, lerp, moveToward } from './logic/mathx';
+import { dist, lerp, moveToward } from './logic/mathx';
 import { createNewPlayer, type PlayerState } from './logic/player';
-import { mulberry32, pickWeighted, randRange } from './logic/rng';
-import { applyDeathPenalty, canDock, dayOf, inPortZone } from './logic/rules';
-import { applyWorldBounds, changeSail, resolveCircleCollision, stepKinematics } from './logic/sailing';
+import { mulberry32 } from './logic/rng';
+import { applyDeathPenalty, dayOf, inPortZone } from './logic/rules';
+import { applyWorldBounds, resolveCircleCollision, stepKinematics } from './logic/sailing';
 import { clearSave, loadGame, saveGame, type StorageLike } from './logic/save';
 import { computeStats, type ShipStats } from './logic/upgrades';
 import { createWind, updateWind, windMultiplier, type WindState } from './logic/wind';
@@ -26,17 +23,21 @@ import { Effects } from './render/effects';
 import { pixelRatioFor } from './render/quality';
 import { buildBroadsideGuide, type BroadsideGuide } from './render/shipModel';
 import { DebugPanel } from './ui/debug';
-import { describeGoods, fmt } from './ui/dom';
+import { fmt } from './ui/dom';
 import { TUTORIAL_STEPS, TutorialState, isTutorialDone, setTutorialDone } from './logic/tutorial';
 import { TutorialPanel } from './ui/tutorialPanel';
 import { Hud, Notifications } from './ui/hud';
+import { CombatSystem } from './systems/combat';
+import { Controls } from './systems/controls';
+import { PortSystem } from './systems/port';
+import { SpawnSystem } from './systems/spawner';
 import { ShipBars, type BarEntry } from './ui/shipBars';
 import { BigMap, Minimap, type MapData } from './ui/maps';
 import { Menus, loadSettings, type Settings } from './ui/menus';
 import { PortMenu } from './ui/portMenu';
 import { buildIsland } from './world/islands';
 import { SKY_COLOR, SunRig } from './world/lighting';
-import { Ocean, waveHeight } from './world/ocean';
+import { Ocean } from './world/ocean';
 
 export type Mode = 'menu' | 'playing' | 'paused' | 'port' | 'map' | 'dead';
 
@@ -66,28 +67,34 @@ export class Game {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly cam: FollowCamera;
-  private readonly ocean: Ocean;
-  private readonly sun: SunRig;
-  private readonly effects: Effects;
-  private readonly fog: THREE.Fog;
-  private readonly input = new Input();
-  private readonly loop: FixedLoop;
-  private readonly storage = safeStorage();
-  private readonly islands: IslandDef[] = activeIslands();
-  private readonly rng = mulberry32((Date.now() ^ 0x9e3779b9) >>> 0);
+  readonly ocean: Ocean;
+  readonly sun: SunRig;
+  readonly effects: Effects;
+  readonly fog: THREE.Fog;
+  readonly input = new Input();
+  readonly loop: FixedLoop;
+  readonly storage = safeStorage();
+  readonly islands: IslandDef[] = activeIslands();
+  readonly rng = mulberry32((Date.now() ^ 0x9e3779b9) >>> 0);
 
   // Arayüz
-  private readonly notes: Notifications;
-  private readonly bars: ShipBars;
-  private readonly dmgAcc = new Map<number, { ship: Ship; dmg: number; t: number; taken: boolean }>();
-  private readonly hud: Hud;
-  private readonly minimap: Minimap;
-  private readonly bigMap: BigMap;
-  private readonly portMenu: PortMenu;
-  private readonly menus: Menus;
-  private readonly debug: DebugPanel | null;
-  private readonly tutorialPanel: TutorialPanel;
+  readonly notes: Notifications;
+  readonly bars: ShipBars;
+  readonly dmgAcc = new Map<number, { ship: Ship; dmg: number; t: number; taken: boolean }>();
+  readonly hud: Hud;
+  readonly minimap: Minimap;
+  readonly bigMap: BigMap;
+  readonly portMenu: PortMenu;
+  readonly menus: Menus;
+  readonly debug: DebugPanel | null;
+  readonly tutorialPanel: TutorialPanel;
   readonly settings: Settings = loadSettings();
+
+  // Sistemler: Game bunları koordine eder
+  readonly combat = new CombatSystem(this);
+  readonly spawner = new SpawnSystem(this);
+  readonly port = new PortSystem(this);
+  readonly controls = new Controls(this);
 
   // Oturum durumu
   mode: Mode = 'menu';
@@ -102,21 +109,16 @@ export class Game {
   crates: Crate[] = [];
   god = false;
 
-  private guide!: BroadsideGuide;
-  private portLock: IslandId | null = null;
-  private lastDay = 1;
-  private waveTime = 0;
-  private borderDepth = 0;
-  private spawnTimer = 0;
-  private fxTimer = 0;
-  private hint = '';
-  private boardTarget: Enemy | null = null;
-  private reopenPort: IslandDef | null = null;
-  private frameCount = 0;
-  private tutorial: TutorialState | null = null;
-  private shotsFired = 0;
-  private portVisits = 0;
-  private readonly debugEnabled: boolean;
+  guide!: BroadsideGuide;
+  lastDay = 1;
+  waveTime = 0;
+  borderDepth = 0;
+  fxTimer = 0;
+  frameCount = 0;
+  tutorial: TutorialState | null = null;
+  shotsFired = 0;
+  portVisits = 0;
+  readonly debugEnabled: boolean;
 
   constructor(container: HTMLElement, ui: HTMLElement, opts: { debug?: boolean } = {}) {
     this.debugEnabled = opts.debug ?? false;
@@ -149,7 +151,7 @@ export class Game {
       market: () => this.market,
       day: () => dayOf(this.timeSec),
       changed: () => this.refreshPlayerStats(),
-      closed: () => this.closePort(),
+      closed: () => this.port.close(),
       notify: (t, k) => this.notes.push(t, k),
       shipChanged: () => {
         const k = this.player.kin;
@@ -185,7 +187,7 @@ export class Game {
             this.notes.push(`+${fmt(n)} altın (hata ayıklama)`, 'good');
           },
           toggleGod: () => (this.god = !this.god),
-          spawn: (type) => this.debugSpawn(type),
+          spawn: (type) => this.spawner.debugSpawn(type),
           spawnTypes: () => activeEnemies().map((e) => ({ id: e.id, name: e.name })),
         })
       : null;
@@ -218,6 +220,15 @@ export class Game {
       (alpha, frameDt) => this.frame(alpha, frameDt),
     );
   }
+
+  // Dışarıdan (testler, hata ayıklama) kullanılan kısayollar: sistemlere yönlendirir.
+  get spawnTimer(): number { return this.spawner.timer; }
+  set spawnTimer(v: number) { this.spawner.timer = v; }
+  get portLock(): IslandId | null { return this.port.portLock; }
+  set portLock(v: IslandId | null) { this.port.portLock = v; }
+  fire(ship: Ship, side: Side, aimOffset: number, fromPlayer: boolean): void { this.combat.fire(ship, side, aimOffset, fromPlayer); }
+  board(e: Enemy): void { this.combat.board(e); }
+  debugSpawn(type: EnemyTypeId): void { this.spawner.debugSpawn(type); }
 
   start(): void {
     this.loop.start();
@@ -258,7 +269,7 @@ export class Game {
     if (this.pendingTutorial) this.startTutorial();
   }
 
-  private enterPlay(): void {
+  enterPlay(): void {
     this.tutorial = null;
     this.tutorialPanel.hide();
     this.shotsFired = 0;
@@ -269,12 +280,12 @@ export class Game {
     this.hud.setVisible(true);
   }
 
-  private portSpawn(id: IslandId): { x: number; z: number; heading: number } {
+  portSpawn(id: IslandId): { x: number; z: number; heading: number } {
     const isl = ISLAND_BY_ID[this.islands.some((i) => i.id === id) ? id : STARTING_ISLAND];
     return { x: isl.x + 18, z: isl.z + isl.radius + 52, heading: 0 };
   }
 
-  private startSession(
+  startSession(
     ps: PlayerState,
     pos: { x: number; z: number; heading: number } | null,
     timeSec: number,
@@ -290,19 +301,16 @@ export class Game {
     this.lastDay = dayOf(timeSec);
     this.god = false;
     this.borderDepth = 0;
-    this.spawnTimer = 0;
+    this.spawner.timer = 0;
     const p = pos ?? this.portSpawn(ps.lastPort);
     this.createPlayerShip(p.x, p.z, p.heading);
     this.cam.snapTo(p.x, p.z, p.heading);
-    this.portLock = this.islands.find((i) => inPortZone(i, p.x, p.z))?.id ?? null;
+    this.port.portLock = this.islands.find((i) => inPortZone(i, p.x, p.z))?.id ?? null;
     // Dünyayı baştan doldur
-    const want = desiredEnemyCount(ps.stats.plundered + ps.stats.sunk);
-    // İlk yelken açışta da trafik görülsün; kalan gemiler dünya rotalarını doldurur.
-    for (let i = 0; i < CONFIG.spawn.nearbyEnemies; i++) this.spawnRandomEnemy(420, 1300);
-    for (let i = this.enemies.length; i < want; i++) this.spawnRandomEnemy();
+    this.spawner.fillWorld();
   }
 
-  private clearEntities(): void {
+  clearEntities(): void {
     for (const e of this.enemies) this.removeShip(e);
     for (const b of this.balls) this.scene.remove(b.mesh);
     for (const c of this.crates) this.scene.remove(c.mesh);
@@ -311,17 +319,17 @@ export class Game {
     this.crates = [];
     this.effects.clear();
     this.bars.clear();
-    this.dmgAcc.clear();
-    this.boardTarget = null;
-    this.reopenPort = null;
+    this.combat.dmgAcc.clear();
+    this.port.boardTarget = null;
+    this.port.reopenPort = null;
   }
 
-  private removeShip(s: Ship): void {
+  removeShip(s: Ship): void {
     this.scene.remove(s.view.root);
     s.view.dispose();
   }
 
-  private createPlayerShip(x: number, z: number, heading: number): void {
+  createPlayerShip(x: number, z: number, heading: number): void {
     if (this.player) this.removeShip(this.player);
     const def = SHIPS[this.ps.shipId];
     this.stats = computeStats(this.ps.shipId, this.ps.upgrades);
@@ -347,7 +355,7 @@ export class Game {
   }
 
   /** Geliştirme/onarım sonrası gemi değerlerini oyuncu durumundan tazeler. */
-  private refreshPlayerStats(): void {
+  refreshPlayerStats(): void {
     this.stats = computeStats(this.ps.shipId, this.ps.upgrades);
     const pl = this.player;
     pl.handling.maxSpeed = this.stats.maxSpeed;
@@ -369,7 +377,7 @@ export class Game {
     });
   }
 
-  private pause(note?: string): void {
+  pause(note?: string): void {
     this.mode = 'paused';
     this.save();
     this.menus.showPause(note);
@@ -377,15 +385,15 @@ export class Game {
 
   // ---------------------------------------------------------------- öğretici
 
-  private pendingTutorial = false;
+  pendingTutorial = false;
 
-  private startTutorial(): void {
+  startTutorial(): void {
     this.pendingTutorial = false;
     this.tutorial = new TutorialState({ shots: this.shotsFired, plundered: this.ps.stats.plundered, ports: this.portVisits });
     this.showTutorialStep();
   }
 
-  private showTutorialStep(): void {
+  showTutorialStep(): void {
     const t = this.tutorial;
     if (!t || !t.step) {
       this.tutorialPanel.hide();
@@ -394,163 +402,26 @@ export class Game {
     this.tutorialPanel.show(t.step, t.index, TUTORIAL_STEPS.length);
   }
 
-  private endTutorial(): void {
+  endTutorial(): void {
     this.tutorial?.skip();
     this.tutorial = null;
     this.tutorialPanel.hide();
     setTutorialDone(this.storage, true);
   }
 
-  private resume(): void {
+  resume(): void {
     this.menus.hide();
     this.mode = 'playing';
   }
 
-  private toMainMenu(): void {
+  toMainMenu(): void {
     this.save();
     this.mode = 'menu';
     this.hud.setVisible(false);
     this.menus.showMain();
   }
 
-  // ---------------------------------------------------------------- düşmanlar
-
-  private spawnEnemy(def: EnemyDef, x: number, z: number, heading: number): Enemy {
-    const cls = SHIPS[def.shipClass];
-    const e = new Enemy(
-      def,
-      {
-        faction: def.faction,
-        spec: { length: cls.length, width: cls.width, masts: cls.masts, cannonsPerSide: def.cannonsPerSide },
-        x,
-        z,
-        heading,
-        maxSpeed: def.maxSpeed,
-        turnRate: def.turnRateDeg * DEG,
-        hp: def.hp,
-        maxHp: def.hp,
-        crew: def.crew,
-        cannonsPerSide: def.cannonsPerSide,
-        damage: def.damage,
-        reloadSec: def.reloadSec,
-      },
-      generateLoot(def, this.rng),
-    );
-    e.wp = pickWaypoint(this.rng, this.islands, x, z);
-    e.kin.sail = 1;
-    e.kin.speed = def.maxSpeed * 0.4;
-    this.scene.add(e.view.root);
-    this.enemies.push(e);
-    return e;
-  }
-
-  private spawnRandomEnemy(minPlayerDist: number = CONFIG.spawn.minPlayerDist, maxPlayerDist = Infinity): Enemy | null {
-    const pool = activeEnemies();
-    const navy = pool.filter((d) => d.faction === 'navy');
-    const others = pool.filter((d) => d.faction !== 'navy');
-    const progress = this.ps.stats.plundered + this.ps.stats.sunk;
-    const group = navy.length > 0 && (others.length === 0 || this.rng() < navyChance(progress)) ? navy : others;
-    if (group.length === 0) return null;
-    const def = pickWeighted(this.rng, group, (d) => d.spawnWeight);
-    const sp = pickSpawnPoint(this.rng, this.islands, this.player.kin.x, this.player.kin.z, minPlayerDist, 160, {
-      maxPlayerDist,
-      occupied: this.enemies.filter((e) => !e.sinking).map((e) => e.kin),
-    });
-    return sp ? this.spawnEnemy(def, sp.x, sp.z, sp.heading) : null;
-  }
-
-  private debugSpawn(type: EnemyTypeId): void {
-    const k = this.player.kin;
-    const a = k.heading + randRange(this.rng, -0.6, 0.6);
-    this.spawnEnemy(ENEMIES[type], k.x + Math.sin(a) * 200, k.z + Math.cos(a) * 200, k.heading);
-    this.notes.push(`${ENEMIES[type].name} doğdu`, 'info');
-  }
-
-  private sinkEnemy(e: Enemy): void {
-    e.ai = 'sinking';
-    e.sinkT = 0;
-    e.kin.sail = 0;
-    this.ps.stats.sunk += 1;
-    this.effects.splash(e.kin.x, e.kin.z, 2);
-    let crates = 0;
-    if (!e.plundered) {
-      for (const loot of splitIntoCrates(sinkLoot(e.loot), CONFIG.loot.crateCount, this.rng)) {
-        const c = new Crate(
-          e.kin.x + randRange(this.rng, -14, 14),
-          e.kin.z + randRange(this.rng, -14, 14),
-          loot,
-          CONFIG.loot.crateLifetimeSec,
-        );
-        this.scene.add(c.mesh);
-        this.crates.push(c);
-        crates++;
-      }
-    }
-    e.loot = emptyLoot();
-    this.notes.push(`${e.def.name} battı!${crates > 0 ? ' Sandıklar denizde, 30 saniyen var.' : ''}`, 'info');
-  }
-
-  // ---------------------------------------------------------------- savaş
-
-  private fire(ship: Ship, side: Side, aimOffset: number, fromPlayer: boolean): void {
-    if (ship.reload[side] > 0 || ship.cannonsPerSide <= 0) return;
-    for (const shot of broadsideShots(ship.kin, ship, ship.cannonsPerSide, side, this.rng, aimOffset)) {
-      const b = new Cannonball(shot, ship.damage, fromPlayer);
-      this.scene.add(b.mesh);
-      this.balls.push(b);
-    }
-    ship.reload[side] = ship.reloadSec;
-    if (fromPlayer) {
-      this.shotsFired++;
-      this.cam.addShake(0.35 + Math.min(1.2, ship.cannonsPerSide * 0.08));
-    }
-  }
-
-  /** Aynı gemiye kısa sürede inen hasarlar tek sayıda toplanıp gösterilir. */
-  private noteDamage(ship: Ship, dmg: number, taken: boolean): void {
-    const cur = this.dmgAcc.get(ship.id);
-    if (cur) cur.dmg += dmg;
-    else this.dmgAcc.set(ship.id, { ship, dmg, t: 0.3, taken });
-  }
-
-  private flushDamage(dt: number): void {
-    for (const [id, e] of this.dmgAcc) {
-      e.t -= dt;
-      if (e.t > 0) continue;
-      const p = e.ship.view.root.position;
-      this.bars.pop(p.x, e.ship.length * 0.5 + 6, p.z, `-${Math.max(1, Math.round(e.dmg))}`, e.taken ? 'taken' : 'dealt');
-      this.dmgAcc.delete(id);
-    }
-  }
-
-  private describeTake(r: TakeResult): string {
-    const parts: string[] = [];
-    if (r.gold > 0) parts.push(`+${fmt(r.gold)} altın`);
-    const goods = describeGoods(r.goods);
-    if (goods) parts.push(goods);
-    return parts.join(', ');
-  }
-
-  private collect(r: TakeResult, x: number, z: number): void {
-    const text = this.describeTake(r);
-    if (text) this.notes.push(text, 'good');
-    if (r.leftBehind > 0) this.notes.push(`Ambar dolu: ${r.leftBehind} mal alınamadı`, 'bad');
-    this.effects.sparkle(x, 4, z);
-  }
-
-  private board(e: Enemy): void {
-    const r = takeLoot(this.ps, e.loot, this.stats.cargo);
-    e.plundered = true;
-    e.loot = emptyLoot();
-    e.ai = 'released';
-    e.aiTime = 0;
-    e.wp = pickWaypoint(this.rng, this.islands, e.kin.x, e.kin.z);
-    this.ps.stats.plundered += 1;
-    this.notes.push(`${e.def.name} yağmalandı!`, 'good');
-    this.collect(r, e.kin.x, e.kin.z);
-  }
-
-  private die(): void {
+  die(): void {
     this.mode = 'dead';
     const pl = this.player;
     pl.sinkT = 0;
@@ -563,41 +434,21 @@ export class Game {
     this.notes.push(`Yükün tamamı (${pen.cargoLost} mal) ve ${fmt(pen.goldLost)} altın kayboldu`, 'bad');
   }
 
-  private respawn(): void {
+  respawn(): void {
     const sp = this.portSpawn(this.ps.lastPort);
     this.createPlayerShip(sp.x, sp.z, sp.heading);
     this.cam.snapTo(sp.x, sp.z, sp.heading);
     const port = this.islands.find((i) => inPortZone(i, sp.x, sp.z));
-    this.portLock = port?.id ?? null;
+    this.port.portLock = port?.id ?? null;
     for (const b of this.balls) b.dead = true;
     this.mode = 'playing';
     this.notes.push(`${port?.name ?? 'Liman'} limanında, yarı canla yeniden doğdun`, 'info');
     this.save();
   }
 
-  // ---------------------------------------------------------------- liman
-
-  private openPort(isl: IslandDef): void {
-    this.mode = 'port';
-    this.ps.lastPort = isl.id;
-    this.ps.hp = this.player.hp;
-    this.player.kin.speed = 0;
-    this.player.kin.sail = 0;
-    this.portLock = isl.id;
-    this.portVisits++;
-    this.save();
-    this.portMenu.open(isl);
-  }
-
-  private closePort(): void {
-    this.refreshPlayerStats();
-    this.mode = 'playing';
-    this.save();
-  }
-
   // ---------------------------------------------------------------- fizik adımı (60 Hz)
 
-  private step(dt: number): void {
+  step(dt: number): void {
     if (this.mode !== 'playing' && this.mode !== 'dead') return;
     const alive = this.mode === 'playing';
     const pl = this.player;
@@ -622,8 +473,8 @@ export class Game {
         if (resolveCircleCollision(pl.kin, isl.x, isl.z, solidRadius(isl))) pl.kin.speed = Math.min(pl.kin.speed, 5);
       }
       pl.tickReload(dt);
-      if (this.input.isDown('KeyQ')) this.fire(pl, 'port', 0, true);
-      if (this.input.isDown('KeyE')) this.fire(pl, 'starboard', 0, true);
+      if (this.input.isDown('KeyQ')) this.combat.fire(pl, 'port', 0, true);
+      if (this.input.isDown('KeyE')) this.combat.fire(pl, 'starboard', 0, true);
     } else {
       pl.sinkT += dt;
       pl.kin.speed *= 0.97;
@@ -635,245 +486,16 @@ export class Game {
       }
     }
 
-    this.stepEnemies(dt, alive);
-    this.stepBalls(dt, alive);
-    this.stepCrates(dt, alive);
-    if (alive) this.stepInteractions();
-    this.stepSpawns(dt);
+    this.combat.stepEnemies(dt, alive);
+    this.combat.stepBalls(dt, alive);
+    this.combat.stepCrates(dt, alive);
+    if (alive) this.port.step();
+    this.spawner.step(dt);
     this.stepAmbientFx(dt);
   }
 
-  private stepEnemies(dt: number, alive: boolean): void {
-    const pl = this.player;
-    const world: AiWorld = {
-      player: pl,
-      playerAlive: alive,
-      windDir: this.wind.dir,
-      dt,
-      rng: this.rng,
-      islands: this.islands,
-      fire: (e, side, off) => this.fire(e, side, off, false),
-      onSurrender: (e) => {
-        e.showWhiteFlag();
-        this.notes.push(`${e.def.name} teslim oldu! Yanaş ve F ile borda et`, 'good');
-      },
-    };
-
-    let removed = false;
-    for (const e of this.enemies) {
-      e.savePrev();
-      if (e.sinking) {
-        e.sinkT += dt;
-        e.kin.speed *= 0.96;
-        e.kin.x += Math.sin(e.kin.heading) * e.kin.speed * dt;
-        e.kin.z += Math.cos(e.kin.heading) * e.kin.speed * dt;
-        if (e.sinkT >= CONFIG.death.sinkDuration) removed = true;
-        continue;
-      }
-      updateEnemy(e, world);
-      stepKinematics(e.kin, e.rudder, e.handling, this.wind.dir, dt);
-      applyWorldBounds(e.kin, dt);
-      for (const isl of this.islands) resolveCircleCollision(e.kin, isl.x, isl.z, solidRadius(isl));
-      e.tickReload(dt);
-
-      // Oyuncuyla iç içe geçmeyi önle
-      const d = dist(pl.kin.x, pl.kin.z, e.kin.x, e.kin.z);
-      const min = (pl.length + e.length) * 0.3;
-      if (alive && d < min && d > 1e-3) {
-        const push = (min - d) / 2;
-        const nx = (e.kin.x - pl.kin.x) / d;
-        const nz = (e.kin.z - pl.kin.z) / d;
-        e.kin.x += nx * push;
-        e.kin.z += nz * push;
-        pl.kin.x -= nx * push;
-        pl.kin.z -= nz * push;
-      }
-
-      // İşi bitmiş, uzakta kalmış gemileri sessizce kaldır
-      const done = e.ai === 'released' || e.ai === 'surrendered';
-      e.idleFar = done && d > 750 ? e.idleFar + dt : 0;
-      if (e.idleFar > 12) {
-        e.sinkT = CONFIG.death.sinkDuration;
-        removed = true;
-      }
-    }
-
-    if (removed) {
-      this.enemies = this.enemies.filter((e) => {
-        if (e.sinkT < CONFIG.death.sinkDuration) return true;
-        this.removeShip(e);
-        if (this.boardTarget === e) this.boardTarget = null;
-        return false;
-      });
-    }
-  }
-
-  private stepBalls(dt: number, alive: boolean): void {
-    const pl = this.player;
-    let anyDead = false;
-    for (const b of this.balls) {
-      if (b.dead) {
-        anyDead = true;
-        continue;
-      }
-      if (!b.fired) {
-        b.delay -= dt;
-        if (b.delay > 0) continue;
-        b.fired = true;
-        const sp = Math.hypot(b.vx, b.vz) || 1;
-        this.effects.muzzle(b.x, b.y, b.z, b.vx / sp, b.vz / sp);
-      }
-      b.savePrev();
-      stepBall(b, dt);
-      b.trailT -= dt;
-      if (b.trailT <= 0) {
-        b.trailT = 0.045;
-        this.effects.trail(b.x, b.y, b.z);
-      }
-
-      if (b.fromPlayer) {
-        for (const e of this.enemies) {
-          if (e.sinking || !pointHitsShip(b.x, b.y, b.z, e.box)) continue;
-          e.hp = applyDamage(e.hp, b.damage);
-          e.provoked = true;
-          e.sinceHit = 0;
-          this.noteDamage(e, b.damage, false);
-          this.effects.hit(b.x, Math.max(2, b.y), b.z);
-          b.dead = true;
-          if (e.hp <= 0) this.sinkEnemy(e);
-          break;
-        }
-      } else if (alive && pointHitsShip(b.x, b.y, b.z, pl.box)) {
-        if (!this.god) {
-          pl.hp = applyDamage(pl.hp, b.damage);
-          this.ps.hp = pl.hp;
-          this.noteDamage(pl, b.damage, true);
-        }
-        this.effects.hit(b.x, Math.max(2, b.y), b.z);
-        this.cam.addShake(1.4);
-        b.dead = true;
-        if (pl.hp <= 0) this.die();
-      }
-
-      if (!b.dead) {
-        for (const isl of this.islands) {
-          if (dist(b.x, b.z, isl.x, isl.z) < isl.radius * CONFIG.world.islandShot && b.y < 14) {
-            this.effects.smoke(b.x, Math.max(3, b.y), b.z, 0xcbb98a);
-            b.dead = true;
-            break;
-          }
-        }
-      }
-      if (!b.dead && b.y <= waveHeight(b.x, b.z, this.waveTime) * 0.7) {
-        this.effects.splash(b.x, b.z);
-        b.dead = true;
-      }
-      if (b.dead) anyDead = true;
-    }
-    if (anyDead) {
-      this.balls = this.balls.filter((b) => {
-        if (!b.dead) return true;
-        this.scene.remove(b.mesh);
-        return false;
-      });
-    }
-  }
-
-  private stepCrates(dt: number, alive: boolean): void {
-    const pl = this.player.kin;
-    let changed = false;
-    for (const c of this.crates) {
-      c.ttl -= dt;
-      if (alive && c.ttl > 0 && dist(pl.x, pl.z, c.x, c.z) < CONFIG.loot.cratePickupRange) {
-        this.collect(takeLoot(this.ps, c.loot, this.stats.cargo), c.x, c.z);
-        c.ttl = 0;
-      }
-      if (c.ttl <= 0) changed = true;
-    }
-    if (changed) {
-      this.crates = this.crates.filter((c) => {
-        if (c.ttl > 0) return true;
-        this.scene.remove(c.mesh);
-        return false;
-      });
-    }
-  }
-
-  /** Borda hedefi, liman girişi, keşif ve ekran ipucu. */
-  private stepInteractions(): void {
-    const pl = this.player.kin;
-    this.hint = '';
-    this.reopenPort = null;
-
-    // Keşif
-    for (const isl of this.islands) {
-      if (!this.ps.discovered.includes(isl.id) && dist(pl.x, pl.z, isl.x, isl.z) < isl.radius + CONFIG.world.discoverRange) {
-        this.ps.discovered.push(isl.id);
-        this.notes.push(`${isl.name} keşfedildi!`, 'good');
-      }
-    }
-
-    // Borda edilebilecek en yakın teslim olmuş gemi
-    this.boardTarget = null;
-    let best = Infinity;
-    let nearSurrendered = false;
-    for (const e of this.enemies) {
-      if (e.ai !== 'surrendered' || e.plundered) continue;
-      const d = dist(pl.x, pl.z, e.kin.x, e.kin.z);
-      if (d < 260) nearSurrendered = true;
-      if (d < CONFIG.loot.boardRange + e.length * 0.3 && d < best) {
-        best = d;
-        this.boardTarget = e;
-      }
-    }
-
-    // Liman
-    const zone = this.islands.find((i) => inPortZone(i, pl.x, pl.z)) ?? null;
-    if (this.portLock && !inPortZone(ISLAND_BY_ID[this.portLock], pl.x, pl.z, 25)) this.portLock = null;
-
-    if (this.boardTarget) {
-      this.hint = `F: ${this.boardTarget.def.name} — borda et ve ganimeti al`;
-    } else if (zone && this.portLock !== zone.id) {
-      if (canDock(zone, pl.x, pl.z, pl.speed)) {
-        this.openPort(zone);
-        return;
-      }
-      this.hint = `${zone.name}: limana girmek için yavaşla (S)`;
-    } else if (zone && this.portLock === zone.id && Math.abs(pl.speed) <= CONFIG.port.maxDockSpeed) {
-      this.reopenPort = zone;
-      this.hint = `F: ${zone.name} liman menüsü`;
-    } else if (this.borderDepth > 0.05) {
-      this.hint = 'Açık deniz akıntısı seni geri itiyor';
-    } else if (nearSurrendered) {
-      this.hint = 'Teslim olan gemiye yanaş (F ile borda)';
-    }
-  }
-
-  private stepSpawns(dt: number): void {
-    this.spawnTimer -= dt;
-    if (this.spawnTimer > 0) return;
-    this.spawnTimer = 2.5;
-    const active = this.enemies.filter((e) => !e.sinking);
-    const p = this.player.kin;
-    const nearby = active.filter((e) => e.ai !== 'released' && e.ai !== 'surrendered'
-      && dist(p.x, p.z, e.kin.x, e.kin.z) < CONFIG.spawn.nearbyRange).length;
-    const want = desiredEnemyCount(this.ps.stats.plundered + this.ps.stats.sunk);
-    if (active.length < want) {
-      this.spawnRandomEnemy(CONFIG.spawn.minPlayerDist, nearby < CONFIG.spawn.nearbyEnemies ? CONFIG.spawn.nearbyRange : Infinity);
-    } else if (nearby < CONFIG.spawn.nearbyEnemies) {
-      // Görüş ve mini harita dışındaki dokunulmamış trafiği yeni bölgeye dağıt.
-      const far = active.filter((e) => e.ai === 'wander' && !e.provoked && e.hp === e.maxHp
-        && dist(p.x, p.z, e.kin.x, e.kin.z) > CONFIG.spawn.recycleDist)
-        .sort((a, b) => dist(p.x, p.z, b.kin.x, b.kin.z) - dist(p.x, p.z, a.kin.x, a.kin.z))[0];
-      if (far && this.spawnRandomEnemy(CONFIG.spawn.minPlayerDist, CONFIG.spawn.nearbyRange)) {
-        this.removeShip(far);
-        this.enemies = this.enemies.filter((e) => e !== far);
-      }
-    }
-  }
-
   /** Dümen suyu köpüğü ve hasarlı gemilerden duman. */
-  private stepAmbientFx(dt: number): void {
+  stepAmbientFx(dt: number): void {
     this.fxTimer -= dt;
     if (this.fxTimer > 0) return;
     this.fxTimer = 0.11;
@@ -900,52 +522,7 @@ export class Game {
 
   // ---------------------------------------------------------------- kare (çizim)
 
-  private handleInput(): void {
-    const inp = this.input;
-    if (this.debug && inp.wasPressed('F1')) this.debug.toggle();
-    const pl = this.player;
-
-    switch (this.mode) {
-      case 'playing':
-        if (inp.wasPressed('Escape')) {
-          this.pause();
-          break;
-        }
-        if (inp.wasPressed('KeyM')) {
-          this.mode = 'map';
-          this.bigMap.show(this.mapData(true));
-          break;
-        }
-        if (inp.wasPressed('KeyW')) pl.kin.sail = changeSail(pl.kin.sail, 1);
-        if (inp.wasPressed('KeyS')) pl.kin.sail = changeSail(pl.kin.sail, -1);
-        if (inp.wasPressed('KeyF')) {
-          if (this.boardTarget) this.board(this.boardTarget);
-          else if (this.reopenPort) this.openPort(this.reopenPort);
-        }
-        if (inp.wheel !== 0) this.cam.zoom(inp.wheel, this.settings.cameraSensitivity);
-        break;
-      case 'dead':
-        if (inp.wheel !== 0) this.cam.zoom(inp.wheel, this.settings.cameraSensitivity);
-        break;
-      case 'paused':
-        if (inp.wasPressed('Escape') && !this.menus.escape()) this.resume();
-        break;
-      case 'map':
-        if (inp.wasPressed('Escape') || inp.wasPressed('KeyM')) {
-          this.bigMap.hide();
-          this.mode = 'playing';
-        }
-        break;
-      case 'port':
-        if (inp.wasPressed('Escape')) this.portMenu.close();
-        break;
-      case 'menu':
-        if (inp.wasPressed('Escape')) this.menus.escape();
-        break;
-    }
-  }
-
-  private mapData(all: boolean): MapData {
+  mapData(all: boolean): MapData {
     const k = this.player.kin;
     const range = all ? 900 : 800;
     return {
@@ -960,7 +537,7 @@ export class Game {
     };
   }
 
-  private debugInfo(): string[] {
+  debugInfo(): string[] {
     const k = this.player.kin;
     const counts: Record<string, number> = {};
     for (const e of this.enemies) counts[e.ai] = (counts[e.ai] ?? 0) + 1;
@@ -979,7 +556,7 @@ export class Game {
    * Savaş kadrajı: borda menzilindeki düşmanlar ekranın yanlarında kalıyor. Yakında
    * aktif bir düşman varsa kamera, onu ekranda tutacak kadar geri çekilir.
    */
-  private battleFraming(): number {
+  battleFraming(): number {
     if (this.mode !== 'playing') return 0;
     const k = this.player.kin;
     const yaw = this.cam.yaw;
@@ -1000,8 +577,8 @@ export class Game {
     return Math.min(need, this.cam.baseDist * 2.1);
   }
 
-  private frame(alpha: number, frameDt: number): void {
-    this.handleInput();
+  frame(alpha: number, frameDt: number): void {
+    this.controls.handle();
     this.frameCount++;
 
     const sim = this.mode === 'playing' || this.mode === 'dead';
@@ -1061,7 +638,7 @@ export class Game {
         windMult: windMultiplier(pl.kin.heading, this.wind.dir),
         reloadPort: 1 - pl.reload.port / pl.reloadSec,
         reloadStarboard: 1 - pl.reload.starboard / pl.reloadSec,
-        hint: this.mode === 'playing' ? this.hint : '',
+        hint: this.mode === 'playing' ? this.port.hint : '',
         god: this.god,
       });
       if (this.frameCount % 4 === 0) this.minimap.draw({ ...this.mapData(false), player: { x: pl.kin.x, z: pl.kin.z, heading: this.cam.yaw } });
@@ -1087,7 +664,7 @@ export class Game {
         });
       }
       this.bars.update(this.cam.camera, entries, frameDt);
-      this.flushDamage(frameDt);
+      this.combat.flushDamage(frameDt);
     }
     this.debug?.update(frameDt);
 

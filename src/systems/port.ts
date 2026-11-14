@@ -1,0 +1,89 @@
+import { CONFIG } from '../data/config';
+import { ISLAND_BY_ID, type IslandDef } from '../data/islands';
+import type { IslandId } from '../data/types';
+import type { Enemy } from '../entities/ship';
+import { dist } from '../logic/mathx';
+import { canDock, inPortZone } from '../logic/rules';
+import type { Game } from '../game';
+
+/** Liman: yanaşma, menü açma/kapama, keşif, borda hedefi ve ekran ipuçları. */
+export class PortSystem {
+  /** Menüden yeni çıkılan limanda, bölgeden ayrılana kadar menü yeniden açılmaz. */
+  portLock: IslandId | null = null;
+  hint = '';
+  boardTarget: Enemy | null = null;
+  reopenPort: IslandDef | null = null;
+
+  constructor(private readonly g: Game) {}
+
+  open(isl: IslandDef): void {
+    const g = this.g;
+    g.mode = 'port';
+    g.ps.lastPort = isl.id;
+    g.ps.hp = g.player.hp;
+    g.player.kin.speed = 0;
+    g.player.kin.sail = 0;
+    this.portLock = isl.id;
+    g.portVisits++;
+    g.save();
+    g.portMenu.open(isl);
+  }
+
+  close(): void {
+    const g = this.g;
+    g.refreshPlayerStats();
+    g.mode = 'playing';
+    g.save();
+  }
+
+  /** Borda hedefi, liman girişi, keşif ve ekran ipucu. */
+  step(): void {
+    const g = this.g;
+    const pl = g.player.kin;
+    this.hint = '';
+    this.reopenPort = null;
+
+    // Keşif
+    for (const isl of g.islands) {
+      if (!g.ps.discovered.includes(isl.id) && dist(pl.x, pl.z, isl.x, isl.z) < isl.radius + CONFIG.world.discoverRange) {
+        g.ps.discovered.push(isl.id);
+        g.notes.push(`${isl.name} keşfedildi!`, 'good');
+      }
+    }
+
+    // Borda edilebilecek en yakın teslim olmuş gemi
+    this.boardTarget = null;
+    let best = Infinity;
+    let nearSurrendered = false;
+    for (const e of g.enemies) {
+      if (e.ai !== 'surrendered' || e.plundered) continue;
+      const d = dist(pl.x, pl.z, e.kin.x, e.kin.z);
+      if (d < 260) nearSurrendered = true;
+      if (d < CONFIG.loot.boardRange + e.length * 0.3 && d < best) {
+        best = d;
+        this.boardTarget = e;
+      }
+    }
+
+    // Liman
+    const zone = g.islands.find((i) => inPortZone(i, pl.x, pl.z)) ?? null;
+    if (this.portLock && !inPortZone(ISLAND_BY_ID[this.portLock], pl.x, pl.z, 25)) this.portLock = null;
+
+    if (this.boardTarget) {
+      this.hint = `F: ${this.boardTarget.def.name} — borda et ve ganimeti al`;
+    } else if (zone && this.portLock !== zone.id) {
+      if (canDock(zone, pl.x, pl.z, pl.speed)) {
+        this.open(zone);
+        return;
+      }
+      this.hint = `${zone.name}: limana girmek için yavaşla (S)`;
+    } else if (zone && this.portLock === zone.id && Math.abs(pl.speed) <= CONFIG.port.maxDockSpeed) {
+      this.reopenPort = zone;
+      this.hint = `F: ${zone.name} liman menüsü`;
+    } else if (g.borderDepth > 0.05) {
+      this.hint = 'Açık deniz akıntısı seni geri itiyor';
+    } else if (nearSurrendered) {
+      this.hint = 'Teslim olan gemiye yanaş (F ile borda)';
+    }
+  }
+}
