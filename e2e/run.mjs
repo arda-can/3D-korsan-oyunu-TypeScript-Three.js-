@@ -99,7 +99,7 @@ scenario('liman: al, sat, geliştir, onar', async ({ browser }) => {
   await sleep(500);
   check('menü açıkken zaman akmaz', (await ev(page, () => window.game.timeSec)) === t1);
   const tabs = await ev(page, () => [...document.querySelectorAll('.tab')].map((t) => t.textContent).join(','));
-  check('sekmeler: Pazar, Tersane, Onarım (Meyhane henüz yok)', tabs === 'Pazar,Tersane,Onarım', tabs);
+  check('sekmeler: Pazar, Tersane, Gemiler, Onarım (Meyhane henüz yok)', tabs === 'Pazar,Tersane,Gemiler,Onarım', tabs);
   check('oyuncu metninde "Faz"/"ilerideki sürüm" yok', await ev(page, () => !/Faz \d|ilerideki sürüm/.test(document.querySelector('.port-panel').textContent)));
 
   await clickText(page, '.port-body .btn', 'Al 5');
