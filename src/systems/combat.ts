@@ -210,7 +210,7 @@ export class CombatSystem {
           if (e.hp <= 0) this.sinkEnemy(e);
           break;
         }
-      } else if (alive && pointHitsShip(b.x, b.y, b.z, pl.box)) {
+      } else if (alive && g.mode === 'playing' && pointHitsShip(b.x, b.y, b.z, pl.box)) {
         if (!g.god) {
           pl.hp = applyDamage(pl.hp, b.damage);
           g.ps.hp = pl.hp;

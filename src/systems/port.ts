@@ -18,6 +18,7 @@ export class PortSystem {
 
   open(isl: IslandDef): void {
     const g = this.g;
+    if (g.mode !== 'playing') return; // batmış/duraklatılmış oyuncu limana giremez
     g.mode = 'port';
     g.ps.lastPort = isl.id;
     g.ps.hp = g.player.hp;

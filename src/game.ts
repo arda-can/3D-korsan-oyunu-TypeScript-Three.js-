@@ -431,6 +431,8 @@ export class Game {
 
   save(pos?: { x: number; z: number; heading: number }): boolean {
     const k = this.player.kin;
+    // Batarken yapılan her kayıt (kapanış dahil) son limandan doğma konumunu yazar
+    if (!pos && this.mode === 'dead') pos = this.portSpawn(this.ps.lastPort);
     return saveGame(this.storage, {
       player: this.ps,
       pos: pos ?? { x: k.x, z: k.z, heading: k.heading },
@@ -487,6 +489,7 @@ export class Game {
   }
 
   die(): void {
+    if (this.mode === 'dead') return; // aynı adımdaki ikinci isabet cezayı tekrarlamaz
     this.mode = 'dead';
     const pl = this.player;
     pl.sinkT = 0;
@@ -554,8 +557,10 @@ export class Game {
 
     this.combat.stepEnemies(dt, alive);
     this.combat.stepBalls(dt, alive);
-    this.combat.stepCrates(dt, alive);
-    if (alive) this.port.step();
+    // Savaş bu adımda oyuncuyu batırmış olabilir: sonraki işlemler güncel moda bakar
+    const stillAlive = this.mode === 'playing';
+    this.combat.stepCrates(dt, stillAlive);
+    if (stillAlive) this.port.step();
     this.spawner.step(dt);
     this.stepAmbientFx(dt);
     if (this.telemetry.enabled) this.observeTelemetry(dt, !alive);

@@ -426,6 +426,52 @@ scenario('savaş: ateş, teslim, borda, batırma', async ({ browser }) => {
   await page.close();
 });
 
+scenario('ölüm geçişleri: tek ceza, ölüm anında liman açılmaz, batışta kapanış kaydı', async ({ browser }) => {
+  const { page, problems } = await newPage(browser);
+  await openFresh(page);
+  await startNewGame(page);
+  // B1: aynı adımda iki ölümcül isabet = tek ceza
+  const b1 = await ev(page, () => {
+    const g = window.game;
+    g.ps.gold = 1000;
+    g.ps.lastPort = 'kizilLiman';
+    g.player.teleport(2000, 2000, 0);
+    g.player.hp = 1;
+    g.ps.hp = 1;
+    const k = g.player.kin;
+    for (let i = 0; i < 2; i++) {
+      g.balls.push({ x: k.x, y: 3, z: k.z, px: k.x, py: 3, pz: k.z, vx: 0, vy: 0, vz: 0, damage: 50, fromPlayer: false, fired: true, delay: 0, dead: false, trailT: 1, savePrev() {}, syncView() {}, mesh: new (g.scene.constructor)() });
+    }
+    g.combat.stepBalls(1 / 60, true);
+    return { gold: g.ps.gold, deaths: g.ps.stats.deaths, mode: g.mode };
+  });
+  check('iki eşzamanlı ölümcül isabet: tek ceza (700 altın, 1 ölüm)', b1.gold === 700 && b1.deaths === 1 && b1.mode === 'dead', JSON.stringify(b1));
+  // B3: batarken sayfa kapanışı doğma konumunu ezmez
+  await ev(page, () => window.dispatchEvent(new Event('beforeunload')));
+  const sv = await ev(page, () => JSON.parse(localStorage.getItem('karaBayrak.save')).pos);
+  check('batışta kapanış kaydı son liman konumunu yazar', Math.abs(sv.x - 18) < 1 && Math.abs(sv.z - 182) < 40, JSON.stringify(sv));
+  await page.waitForFunction(() => window.game.mode === 'playing', { timeout: 40000 });
+  // B2: ölümle aynı adımda liman bölgesindeyse liman açılmaz
+  const b2 = await ev(page, () => {
+    const g = window.game;
+    const isl = g.islands.find((i) => i.id === 'kizilLiman');
+    g.portLock = null;
+    g.player.teleport(isl.x + 18, isl.z + isl.radius + 40, 0);
+    g.player.kin.speed = 0;
+    g.player.hp = 1;
+    g.ps.hp = 1;
+    const k = g.player.kin;
+    g.balls.push({ x: k.x, y: 3, z: k.z, px: k.x, py: 3, pz: k.z, vx: 0, vy: 0, vz: 0, damage: 50, fromPlayer: false, fired: true, delay: 0, dead: false, trailT: 1, savePrev() {}, syncView() {}, mesh: new (g.scene.constructor)() });
+    g.step(1 / 60);
+    return { mode: g.mode, portOpen: g.portMenu.isOpen };
+  });
+  check('ölümle aynı adımda limana girilmez (mod "dead", menü kapalı)', b2.mode === 'dead' && !b2.portOpen, JSON.stringify(b2));
+  await page.waitForFunction(() => window.game.mode === 'playing', { timeout: 40000 });
+  check('normal yeniden doğma yarım canla çalışır', await ev(page, () => window.game.player.hp > 0));
+  check('konsol temiz', problems.length === 0, problems.join(' | '));
+  await page.close();
+});
+
 scenario('oynanış kaydı: kapalıyken çalışmaz, açıkken sonuçları değiştirmez', async ({ browser }) => {
   // Aynı tohum, aynı betikli savaş; kayıt kapalı / açık. Tek eşzamanlı blokta koşar (döngü araya giremez).
   const play = async (telemetryOn) => {
